@@ -1,6 +1,6 @@
 {
   "conditionsPerRun": 2,
-  "bookingLimit": 20,
+  "bookingLimit": 5,
   "filters": {
     "tripType": "all",
     "routeType": "all"

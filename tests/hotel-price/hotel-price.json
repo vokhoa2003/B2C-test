@@ -1,7 +1,7 @@
 {
   "conditionsPerRun": 3,
   "hotelsPerCondition": 20,
-  "minHotels": 10,
+  "minHotels": 1,
   "maxHotels": 30,
   "fetchDetail": true,
   "detailConcurrency": 4,

@@ -48,6 +48,8 @@ export type HotelDetailResult = {
   ms: number;
   rooms: HotelRoom[];
   feePolicies: HotelFeePolicy[];
+  /** TMS lấy countryId của detail để chọn policy DOMESTIC/INTERNATIONAL. */
+  countryId?: number;
   error?: string;
 };
 
@@ -145,7 +147,7 @@ export class HotelApiClient {
       const raw = json?.searchResponse?.rooms;
       const rooms: HotelRoom[] = Array.isArray(raw) ? raw : Object.values(raw ?? {}).flat() as HotelRoom[];
       const error = res.status() >= 400 || json?.errorCode ? `HTTP ${res.status()} ${json?.errorCode ?? ""} ${json?.message ?? ""}`.trim() : undefined;
-      return { status: res.status(), ms: Date.now() - started, rooms, feePolicies: Array.isArray(json?.feePolicies) ? json.feePolicies : [], error };
+      return { status: res.status(), ms: Date.now() - started, rooms, feePolicies: Array.isArray(json?.feePolicies) ? json.feePolicies : [], countryId: json?.countryId ?? undefined, error };
     } catch (err) {
       return { status: 0, ms: Date.now() - started, rooms: [], feePolicies: [], error: (err as Error).message.split("\n")[0] };
     }

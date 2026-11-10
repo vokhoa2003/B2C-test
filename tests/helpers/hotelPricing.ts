@@ -9,13 +9,15 @@
  *       src/utils/hotel/getRoomPerNightPrice.ts   — detail: markup CHỈ trên exclusive, rồi + tax + fees
  *       src/components/hotel/hotels-result/Results/Content/HotelItem.tsx — list: applyMarkupPerNight(basePrice)
  *       src/hooks/hotel/useChoosenHotelPrice.ts   — trang booking (tổng, markupAmount, base voucher)
- *   - TMS (tms_user):
- *       src/features/hotel/utils/hotel-fee-markup.ts   — markup trên INCLUSIVE; BASE_PRICE dùng exclusive
+ *   - TMS (tms_user, nhánh dev):
+ *       src/features/hotel/utils/hotel-fee-markup.ts   — base inclusive; PERCENT và BASE_PRICE tính trên exclusive;
+ *                                                         kẹp minFee/maxFee; bỏ config khác VND
  *       src/features/hotel/utils/get-hotel-card-price.ts / get-room-price.ts
  *
- * Chung cho cả 2: policy = HOTEL + ACTIVE, có ≥1 feeConfig không phải ORIGINAL_CANCELLATION_FEE, lấy
- * priority cao nhất (bằng nhau → cái đứng trước). KHÔNG xét conditions (nội địa/quốc tế, sao…) và
- * KHÔNG đổi currency (FIXED 5 USD bị cộng như 5 VND) → tool gắn cảnh báo khi gặp.
+ * Chọn policy: HOTEL + ACTIVE, có ≥1 feeConfig không phải ORIGINAL_CANCELLATION_FEE, priority cao nhất
+ * (bằng nhau → cái đứng trước).
+ *   - WEB: KHÔNG xét conditions và KHÔNG đổi currency (FIXED 5 USD bị cộng như 5 VND) → tool gắn cảnh báo.
+ *   - TMS: lấy policy đầu tiên khớp conditions (ngày hiệu lực + locationTypes DOMESTIC/INTERNATIONAL theo countryId).
  */
 
 export type HotelFeeConfig = {
@@ -25,6 +27,9 @@ export type HotelFeeConfig = {
   operation?: string;
   currency?: string;
   summary?: string;
+  /** Chỉ TMS dùng: kẹp tổng phí của config (0 = không giới hạn). */
+  minFee?: number;
+  maxFee?: number;
 };
 
 export type HotelFeePolicy = {
@@ -34,7 +39,7 @@ export type HotelFeePolicy = {
   status?: string;
   priority: number;
   feeConfigs?: unknown;
-  conditions?: { metadata?: Record<string, unknown> }[];
+  conditions?: ({ startDate?: string | null; endDate?: string | null; metadata?: Record<string, unknown> } | null)[];
 };
 
 export type MarkupContext = { roomsNum: number; nights: number };
@@ -85,8 +90,8 @@ export function selectHotelMarkupPolicy(feePolicies: HotelFeePolicy[] | undefine
   return candidates.reduce((best, cur) => (cur.priority > best.priority ? cur : best));
 }
 
-/** Cảnh báo về policy đã chọn: bị bỏ qua điều kiện, trùng priority, FIXED khác VND. */
-export function policyWarnings(feePolicies: HotelFeePolicy[] | undefined, policy: HotelFeePolicy | null): string[] {
+/** Cảnh báo về policy đã chọn: trùng priority; WEB: bị bỏ qua điều kiện, FIXED khác VND; TMS: config khác VND bị bỏ. */
+export function policyWarnings(feePolicies: HotelFeePolicy[] | undefined, policy: HotelFeePolicy | null, system: "web" | "tms" = "web"): string[] {
   if (!policy) return [];
   const warnings: string[] = [];
   const hotelPolicies = (feePolicies ?? []).filter((p) => p.productType === "HOTEL" && p.status === "ACTIVE");
@@ -94,7 +99,13 @@ export function policyWarnings(feePolicies: HotelFeePolicy[] | undefined, policy
   if (samePriority.length) {
     warnings.push(`${samePriority.length + 1} policy cùng priority ${policy.priority} — FE lấy cái đứng trước trong danh sách API trả`);
   }
-  const metadata = (policy.conditions ?? []).map((c) => c.metadata).filter((m) => m && Object.keys(m).length);
+  if (system === "tms") {
+    for (const c of flattenFeeConfigs(policy.feeConfigs)) {
+      if (c.currency && c.currency !== HOTEL_CURRENCY) warnings.push(`config ${describeConfig(c)} không phải VND — TMS bỏ qua`);
+    }
+    return warnings;
+  }
+  const metadata = (policy.conditions ?? []).map((c) => c?.metadata).filter((m) => m && Object.keys(m).length);
   if (metadata.length) {
     warnings.push(`policy có điều kiện (${[...new Set(metadata.flatMap((m) => Object.keys(m!)))].join(", ")}) nhưng FE KHÔNG xét điều kiện`);
   }
@@ -259,17 +270,67 @@ export function webBooking(room: HotelRoom, policy: HotelFeePolicy | null, ctx: 
 
 // ─────────────────────────────── TMS ───────────────────────────────
 
-/** TMS strategy: BASE_PRICE & PER_ROOM_NIGHT → units R×N, % trên (base ÷ R×N); PER_ROOM → R; khác → 1. */
+const HOTEL_CURRENCY = "VND";
+const VIETNAM_COUNTRY_ID = 38;
+
+export type HotelLocationType = "DOMESTIC" | "INTERNATIONAL";
+
+/** TMS getHotelLocationType: Việt Nam (countryId 38) = DOMESTIC; không có countryId → undefined. */
+export const tmsLocationType = (countryId: number | null | undefined): HotelLocationType | undefined =>
+  countryId == null ? undefined : Number(countryId) === VIETNAM_COUNTRY_ID ? "DOMESTIC" : "INTERNATIONAL";
+
+/** TMS getMarkupConfigs: bỏ phí huỷ và config khác VND. */
+function tmsMarkupConfigs(policy: HotelFeePolicy): HotelFeeConfig[] {
+  return flattenFeeConfigs(policy.feeConfigs).filter(
+    (c) => !CANCELLATION_METHODS.has(c.calculationMethod) && (!c.currency || c.currency === HOTEL_CURRENCY)
+  );
+}
+
+/** Policy không có condition áp dụng mọi nơi; có thì chỉ cần 1 condition khớp ngày hiệu lực + locationTypes. */
+function tmsMatchesConditions(policy: HotelFeePolicy, locationType: HotelLocationType | undefined, now: number): boolean {
+  const conditions = policy.conditions ?? [];
+  if (!conditions.length) return true;
+  return conditions.some((c) => {
+    if (c?.startDate && now < new Date(c.startDate).getTime()) return false;
+    if (c?.endDate && now > new Date(c.endDate).getTime()) return false;
+    const types = c?.metadata?.locationTypes;
+    if (!Array.isArray(types) || !types.length) return true;
+    return !!locationType && types.includes(locationType);
+  });
+}
+
+/**
+ * TMS selectHotelMarkupPolicy: xếp priority giảm dần (bằng nhau giữ thứ tự API), lấy policy đầu tiên khớp
+ * điều kiện. Policy giới hạn DOMESTIC/INTERNATIONAL bị bỏ qua khi không biết locationType.
+ */
+export function selectTmsMarkupPolicy(
+  feePolicies: HotelFeePolicy[] | undefined,
+  locationType: HotelLocationType | undefined,
+  now: number = Date.now()
+): HotelFeePolicy | null {
+  return (
+    (feePolicies ?? [])
+      .filter((p) => p.productType === "HOTEL" && p.status === "ACTIVE" && tmsMarkupConfigs(p).length > 0)
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+      .find((p) => tmsMatchesConditions(p, locationType, now)) ?? null
+  );
+}
+
+/**
+ * TMS strategy: BASE_PRICE & PER_ROOM_NIGHT → units R×N, % trên (base ÷ R×N); PER_ROOM → R; khác → 1.
+ * PERCENT và BASE_PRICE tính trên exclusive; tổng phí của config bị kẹp trong [minFee, maxFee] (0 = bỏ qua).
+ */
 function tmsConfigMarkup(baseAmount: number, c: HotelFeeConfig, ctx: MarkupContext, exclusiveBase: number | undefined, baseLabel: string): ConfigMarkup {
   if (CANCELLATION_METHODS.has(c.calculationMethod)) return { amount: 0, how: "phí huỷ — bỏ qua" };
   const R = Math.max(1, ctx.roomsNum);
   const N = Math.max(1, ctx.nights);
   const method = c.calculationMethod;
   const units = method === "BASE_PRICE" || method === "PER_ROOM_NIGHT" ? R * N : method === "PER_ROOM" ? R : 1;
-  const source = method === "BASE_PRICE" ? exclusiveBase ?? baseAmount : baseAmount;
+  const onExclusive = c.unitType === "PERCENT" || method === "BASE_PRICE";
+  const source = onExclusive ? exclusiveBase ?? baseAmount : baseAmount;
   const safeBase = Math.max(0, source);
   const percentBase = method === "BASE_PRICE" || method === "PER_ROOM_NIGHT" ? safeBase / Math.max(1, R * N) : method === "PER_ROOM" ? safeBase / R : safeBase;
-  const baseName = method === "BASE_PRICE" ? "exclusive" : baseLabel;
+  const baseName = onExclusive && exclusiveBase != null ? "exclusive" : baseLabel;
   let feeValue: number;
   let how: string;
   if (c.unitType === "PERCENT") {
@@ -279,6 +340,15 @@ function tmsConfigMarkup(baseAmount: number, c: HotelFeeConfig, ctx: MarkupConte
     feeValue = c.amount * units;
     how = units > 1 ? `${fmt(c.amount)} × ${units}` : `${fmt(c.amount)}`;
   }
+  feeValue = Math.round(feeValue);
+  if (c.minFee && feeValue < c.minFee) {
+    how += ` = ${fmt(feeValue)} < minFee → ${fmt(c.minFee)}`;
+    feeValue = c.minFee;
+  }
+  if (c.maxFee && feeValue > c.maxFee) {
+    how += ` = ${fmt(feeValue)} > maxFee → ${fmt(c.maxFee)}`;
+    feeValue = c.maxFee;
+  }
   return { amount: finishMarkup(safeBase, feeValue, c.operation), how };
 }
 
@@ -286,8 +356,7 @@ function tmsMarkupSteps(baseTotal: number, policy: HotelFeePolicy, ctx: MarkupCo
   const steps: PriceStep[] = [];
   let markup = 0;
   if (baseTotal <= 0) return { markup, steps };
-  for (const c of flattenFeeConfigs(policy.feeConfigs)) {
-    if (CANCELLATION_METHODS.has(c.calculationMethod)) continue;
+  for (const c of tmsMarkupConfigs(policy)) {
     const m = tmsConfigMarkup(baseTotal, c, ctx, exclusiveTotal, baseLabel);
     markup += m.amount;
     steps.push({ op: m.amount < 0 ? "-" : "+", value: Math.abs(m.amount), label: `markup ${describeConfig(c)}`, note: m.how });
@@ -329,7 +398,7 @@ export function tmsListPrice(hotel: HotelRecord, policy: HotelFeePolicy | null, 
   return calc;
 }
 
-/** TMS — giá/đêm 1 phòng ở DETAIL: base = perRoomPerNightRate.inclusive (đã gồm tax + fees). */
+/** TMS — giá/đêm 1 phòng ở DETAIL: base = perRoomPerNightRate.inclusive (đã gồm tax + fees), phí % tính trên exclusive. */
 export function tmsDetailPerNight(room: HotelRoom, policy: HotelFeePolicy | null, ctx: MarkupContext): PriceCalc {
   const N = Math.max(1, ctx.nights);
   const p = room.perRoomPerNightRate;
@@ -339,7 +408,7 @@ export function tmsDetailPerNight(room: HotelRoom, policy: HotelFeePolicy | null
   return tmsDisplayPerNight(base, label, exclusive, policy, ctx);
 }
 
-/** TMS — tổng cả kỳ ở (getRoomStayTotal): markup trên inclusive × R × N, KHÔNG nhân từ giá/đêm đã làm tròn. */
+/** TMS — tổng cả kỳ ở (getRoomStayTotal): inclusive × R × N + markup, KHÔNG nhân từ giá/đêm đã làm tròn. */
 export function tmsStayTotal(room: HotelRoom, policy: HotelFeePolicy | null, ctx: MarkupContext): PriceCalc {
   const R = Math.max(1, ctx.roomsNum);
   const N = Math.max(1, ctx.nights);
@@ -373,6 +442,10 @@ export type HotelRoom = {
   perRoomPerNightRate?: Rate;
   totalPayment?: Rate;
   rate?: Rate;
+  /** 1 phần tử / đêm (giá 1 đêm, mọi phòng). */
+  dailyRate?: Rate[];
+  /** CMS cấp khi có phí system HOTEL: giá gốc NCC + phí, mã hoá AES-256-GCM (xem hotelSystemFee.ts). */
+  priceToken?: string;
   promotionDetail?: { savingAmount?: number; description?: string };
   freeBreakfast?: boolean;
   freeCancellation?: boolean;
@@ -382,6 +455,7 @@ export type HotelRoom = {
 export type HotelRecord = {
   id?: number | string;
   hotelId: number;
+  countryId?: number;
   hotelName?: string;
   translatedName?: string;
   starRating?: number | string;

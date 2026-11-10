@@ -1,7 +1,7 @@
 /**
  * Hiển thị giá khách sạn theo công thức web + TMS (xem tests/hotel-price/README.md):
  *
- *   yarn hotel:price [--count N] [--hotels 10..30] [--case H-03,H-09] [--region dom|intl] [--no-detail]
+ *   yarn hotel:price [--count N] [--hotels 1..30] [--case H-03,H-09] [--region dom|intl] [--no-detail]
  *   yarn hotel:price --loc "Đà Nẵng" | --hotel "Grand Plaza" [--in YYYY-MM-DD|today|tomorrow|+N] [--nights N]
  *                    [--rooms N] [--adt N] [--chd N --ages 5,8]
  *
@@ -10,7 +10,7 @@
 const { spawnSync } = require("child_process");
 
 const USAGE = [
-  "Dùng: --count N  --hotels 10..30  --case H-03,H-09  --region dom|intl  --no-detail  --headed",
+  "Dùng: --count N  --hotels 1..30  --case H-03,H-09  --region dom|intl  --no-detail  --headed",
   "Chỉ định: --loc \"Đà Nẵng\" hoặc --hotel \"Grand Plaza\"  --in YYYY-MM-DD|today|tomorrow|+N  --nights N  --rooms N  --adt N  --chd N  --ages 5,8",
 ].join("\n");
 
@@ -25,7 +25,7 @@ function relativeDate(value) {
 }
 const FLAGS = {
   count: { env: "HOTEL_CONDITIONS", check: (v) => Number(v) > 0, hint: "số điều kiện > 0" },
-  hotels: { env: "HOTEL_COUNT", check: (v) => Number(v) >= 10 && Number(v) <= 30, hint: "số khách sạn mỗi điều kiện, 10–30" },
+  hotels: { env: "HOTEL_COUNT", check: (v) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 30, hint: "số khách sạn mỗi điều kiện, 1–30" },
   case: { env: "HOTEL_CASES", upper: true, check: (v) => /^[A-Z0-9-]+(,[A-Z0-9-]+)*$/.test(v), hint: "mã case, VD H-03 hoặc H-03,H-09" },
   region: { env: "HOTEL_REGION", values: ["domestic", "international"] },
   loc: { env: "HOTEL_LOC", check: (v) => v.trim().length >= 2, hint: "tên địa điểm, VD \"Đà Nẵng\"" },
