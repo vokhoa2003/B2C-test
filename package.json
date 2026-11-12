@@ -26,7 +26,14 @@
     "fe:flight:reports": "node scripts/fe-flight-reports.js",
     "fe:flight:clear": "node scripts/fe-flight.js --clear-history",
     "hotel:price": "node scripts/hotel-price.js",
-    "hotel:price:reports": "node scripts/hotel-price-reports.js"
+    "hotel:price:reports": "node scripts/hotel-price-reports.js",
+    "special-fare": "node scripts/special-fare.js",
+    "special-fare:fe": "node scripts/special-fare.js --fe",
+    "special-fare:vj": "node scripts/special-fare.js --airline VJ --flight-type DOMESTIC",
+    "special-fare:vj:fe": "node scripts/special-fare.js --fe --airline VJ --flight-type DOMESTIC",
+    "special-fare:reports": "node scripts/special-fare-reports.js",
+    "special-fare:open": "node scripts/special-fare-reports.js latest",
+    "special-fare:clear": "node scripts/special-fare-reports.js --clear-history"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
