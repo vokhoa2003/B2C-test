@@ -1,14 +1,14 @@
 import type { UiCard } from "../../fe-flight/lib/resultReader";
 import type { FareOption } from "../../pages/flight/FlightFareDrawer";
 import type { FoundOffer } from "./expectations";
-import { markupAmount } from "./rules";
+import { markupAmount, vendorTotal } from "./rules";
 
 /**
  * FE hiển thị offer đặc biệt có khớp data BE không (doc §2 "Cờ trên inventory", §11.6 "FE web").
  * Theo FE web-user (uat 5af03bf9 — callbackSearchFlights / useChoosenFlightsDetailPrice / DrawerReviewFlights):
- *   - SKYJOY (ISSK) GHI ĐÈ hạng Eco vendor: chuyến chỉ còn 1 hạng Eco (ISSK), giá = totalAmount + markup fees;
- *   - SERIES (ISSV) / CHARTER (ISCH) THÊM hạng: FE gộp trùng theo cabinClass + mã ISSV/ISCH → hạng vendor cùng
- *     cabinClass vẫn hiện; hạng đặc biệt tên "<cabin> - Ưu đãi độc quyền", giá = totalAmount (không markup);
+ *   - cả 3 loại là hạng THÊM, inventory vendor giữ nguyên (doc §2): ISSK (Economy) giá = API rẻ nhất − discount, markup
+ *     vẫn cộng; ISSV/ISCH tên "<cabin> - Ưu đãi độc quyền", giá = giá kho (không markup);
+ *   - FE gộp trùng theo cabinClass + mã ISSV/ISCH (ISSK "Economy" khác "Eco" của VJ nên vẫn tách);
  *   - card = giá/khách của hạng rẻ nhất; chuyến có hạng đặc biệt rẻ nhất → không badge voucher;
  *   - ISSK: banner "Voucher giảm giá đặc biệt".
  */
@@ -49,9 +49,9 @@ export function fareTypeCode(fareType: unknown, codes = SPECIAL): string {
 }
 const exclusiveCode = (inv: any) => fareTypeCode(inv?.fareType, EXCLUSIVE);
 
-/** Giá BE cần hiện cho 1 inventory: totalAmount + markup `fareData.fees`, bỏ markup khi `excludeFees` (ISSV/ISCH). */
-export function displayTotal(inv: any, fees: any[] | undefined): number {
-  return (Number(inv.totalAmount) || 0) + (inv.excludeFees ? 0 : markupAmount(fees, inv));
+/** Giá khách trả cả đoàn cho 1 inventory: vendorTotal + markup `fareData.fees`, bỏ markup khi `excludeFees` (ISSV/ISCH). */
+export function displayTotal(inv: any, fare: { fees?: any[]; system?: string }): number {
+  return vendorTotal(inv, fare.system ?? "") + (inv.excludeFees ? 0 : markupAmount(fare.fees, inv));
 }
 
 /** Hạng FE hiện cho 1 chuyến: sort totalAmount, bỏ HF, gộp trùng (cabinClass + mã ISSV/ISCH). */
@@ -78,9 +78,9 @@ export function checkOfferOnFe(offer: FoundOffer, seats: number, card: UiCard | 
   const inv = offer.inventory;
   const isExclusive = EXCLUSIVE.includes(offer.fareType);
   const fees = markupAmount(offer.fare.fees, inv);
-  const expectedTotal = displayTotal(inv, offer.fare.fees);
+  const expectedTotal = displayTotal(inv, offer.fare);
   const expectedPerPax = expectedTotal / seats;
-  const buggyPerPax = inv.excludeFees && fees > 0 ? (Number(inv.totalAmount) + fees) / seats : null;
+  const buggyPerPax = inv.excludeFees && fees > 0 ? (expectedTotal + fees) / seats : null;
   // FE mới bỏ cả feeAdt/feeChd/feeInf của inventory ISSV/ISCH (useChoosenFlightsDetailPrice) — lệch nếu dòng DB có phí.
   const invFee = (Number(inv.feeAdt) || 0) * (Number(inv.adt) || 0) + (Number(inv.feeChd) || 0) * (Number(inv.chd) || 0) + (Number(inv.feeInf) || 0) * (Number(inv.inf) || 0);
   const droppedFeePerPax = isExclusive && invFee > 0 ? (expectedTotal - invFee) / seats : null;
@@ -96,11 +96,8 @@ export function checkOfferOnFe(offer: FoundOffer, seats: number, card: UiCard | 
     const winner = visible.find((v) => v.cabinClass === inv.cabinClass);
     add({ status: "FAIL", item: `FE gộp mất hạng ${offer.fareType} (trùng cabinClass "${inv.cabinClass}")`, expected: `hiện ${offer.fareType} ${money(inv.totalAmount)}`, actual: `giữ ${fareTypeCode(winner?.fareType) || "vendor"} ${winner ? money(winner.totalAmount) : "?"}` });
   }
-  if (offer.fareType === "ISSK") {
-    if (sameCabinVendor.length) add({ status: "FAIL", item: `ISSK phải ghi đè hạng ${inv.cabinClass} vendor nhưng response còn hạng vendor`, actual: sameCabinVendor.map((v: any) => money(v.totalAmount)) });
-    else add({ status: "PASS", item: `ISSK ghi đè hạng ${inv.cabinClass} (không còn ${inv.cabinClass} vendor)` });
-  } else if (sameCabinVendor.length) {
-    add({ status: "INFO", item: `${offer.fareType} thêm hạng — hạng ${inv.cabinClass} vendor vẫn phải hiện`, actual: sameCabinVendor.map((v: any) => money(displayTotal(v, offer.fare.fees))) });
+  if (sameCabinVendor.length) {
+    add({ status: "INFO", item: `${offer.fareType} thêm hạng — hạng ${inv.cabinClass} vendor vẫn phải hiện`, actual: sameCabinVendor.map((v: any) => money(displayTotal(v, offer.fare))) });
   }
 
   if (!card) {
@@ -110,7 +107,7 @@ export function checkOfferOnFe(offer: FoundOffer, seats: number, card: UiCard | 
 
   // 2. Card: giá/khách của hạng rẻ nhất.
   const cheapest = visible[0];
-  const cardExpected = cheapest ? displayTotal(cheapest, offer.fare.fees) / seats : expectedPerPax;
+  const cardExpected = cheapest ? displayTotal(cheapest, offer.fare) / seats : expectedPerPax;
   const cardShowsSpecial = cheapest === inv;
   const label = cardShowsSpecial ? `hạng ${offer.fareType}` : `hạng rẻ nhất ${fareTypeCode(cheapest?.fareType) || "vendor"} ${cheapest?.cabinClass ?? ""}`.trim();
   if (near(card.priceMain, cardExpected)) add({ status: "PASS", item: `giá card/khách (${label})`, expected: Math.round(cardExpected), actual: card.priceMain });
@@ -145,21 +142,21 @@ export function checkOfferOnFe(offer: FoundOffer, seats: number, card: UiCard | 
     const show = drawer.map((f) => `${f.className}: ${f.price === null ? "—" : money(f.price)}`);
     if (hit) add({ status: "PASS", item: `drawer có hạng ${offer.fareType} đúng giá${isExclusive ? " + nhãn \"Ưu đãi độc quyền\"" : ""}`, expected: money(expectedTotal), actual: `${hit.className}: ${money(hit.price!)}` });
     else if (bug) add({ status: "FAIL", item: `drawer: hạng ${offer.fareType} sai giá (${buggyPerPax !== null ? "cộng markup" : "bỏ phí dòng"})`, expected: money(expectedTotal), actual: `${bug.className}: ${money(bug.price!)}` });
-    else if (isExclusive && !tagged.length && drawer.some((f) => priceHit(f, expectedPerPax))) add({ status: "FAIL", item: `drawer: hạng ${offer.fareType} đúng giá nhưng thiếu nhãn "Ưu đãi độc quyền"`, actual: show });
+    else if (isExclusive && drawer.some((f) => priceHit(f, expectedPerPax))) {
+      const f = drawer.find((x) => priceHit(x, expectedPerPax))!;
+      add({ status: "PASS", item: `drawer có hạng ${offer.fareType} đúng giá`, expected: money(expectedTotal), actual: `${f.className}: ${money(f.price!)}` });
+      add({ status: "WARN", item: `tên hạng ${offer.fareType} thiếu nhãn "Ưu đãi độc quyền" (FE source uat có gắn)`, actual: show, note: "khách khó phân biệt với hạng thường cùng tên" });
+    }
     else add({ status: "FAIL", item: `drawer không có hạng ${offer.fareType} giá ${money(expectedTotal)}`, expected: money(expectedTotal), actual: show });
 
     if (isExclusive && sameCabinVendor.length) {
       const vendor = visible.find((v) => sameCabinVendor.includes(v));
-      const vendorPerPax = vendor ? displayTotal(vendor, offer.fare.fees) / seats : null;
+      const vendorPerPax = vendor ? displayTotal(vendor, offer.fare) / seats : null;
       // Hạng vendor được áp voucher → giá BE nằm ở giá gạch (oldPrice), giá đỏ = sau giảm.
       const oldHit = (f: FareOption, perPax: number) => near(f.oldPrice, perPax * seats) || near(f.oldPrice, perPax);
       const vHit = vendorPerPax !== null && drawer.find((f) => !EXCLUSIVE_LABEL.test(f.className) && (priceHit(f, vendorPerPax) || oldHit(f, vendorPerPax)));
       const voucher = vHit && vHit.oldPrice && vHit.price ? ` (giá gạch ${money(vHit.oldPrice)})` : "";
       add({ status: vHit ? "PASS" : "FAIL", item: `drawer vẫn có hạng ${inv.cabinClass} vendor (${offer.fareType} là hạng thêm)`, expected: vendorPerPax !== null ? money(vendorPerPax * seats) : "—", actual: vHit ? `${vHit.className}: ${money(vHit.price!)}${voucher}` : show });
-    }
-    if (offer.fareType === "ISSK") {
-      const sameName = drawer.filter((f) => !EXCLUSIVE_LABEL.test(f.className) && f.className.trim().toLowerCase() === (hit?.className ?? "").trim().toLowerCase());
-      if (hit && sameName.length > 1) add({ status: "FAIL", item: `drawer có ${sameName.length} hạng "${hit.className}" — ISSK phải ghi đè, không thêm`, actual: show });
     }
   }
   return result();

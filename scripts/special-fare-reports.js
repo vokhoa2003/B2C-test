@@ -57,6 +57,27 @@ function feCase(r) {
   };
 }
 
+/** 1 lượt của result.json v2 (API ↔ DB + Meta + FE trong 1 lần chạy): đếm FAIL/WARN của cả 3 tab. */
+function v2Case(r) {
+  const worstOf = (checks) => (checks.some((c) => c.status === "FAIL") ? "FAIL" : checks.some((c) => c.status === "WARN") ? "WARN" : "PASS");
+  const items = [
+    ...(r.api.error ? [{ status: "FAIL", note: `API: ${r.api.error}` }] : r.api.rows.map((x) => ({ status: x.status, note: `API ${x.fareType} ${x.flightNumber}: ${x.note}` }))),
+    ...(r.meta.error ? [{ status: "FAIL", note: `Meta: ${r.meta.error}` }] : (r.meta.rows ?? []).map((x) => ({ status: x.status, note: `Meta ${x.fareType} ${x.flightNumber}: ${x.note}` }))),
+    ...(r.fe.error ? [{ status: "FAIL", note: `FE: ${r.fe.error}` }] : (r.fe.offers ?? []).map((o) => ({ status: worstOf(o.checks), note: `FE ${o.fareType} ${o.flightKey.split("|")[0]}: ${(o.checks.find((c) => c.status !== "PASS" && c.status !== "INFO") ?? {}).item ?? ""}` }))),
+  ];
+  const top = items.find((i) => i.status === "FAIL") ?? items.find((i) => i.status === "WARN");
+  return {
+    id: r.case.id,
+    sources: r.case.sources,
+    merged: r.api.rows.filter((x) => x.offer).length,
+    rules: r.api.rows.length,
+    fareData: r.api.fareDataCount,
+    fail: items.filter((i) => i.status === "FAIL").length,
+    warn: items.filter((i) => i.status === "WARN").length,
+    note: top ? top.note : "",
+  };
+}
+
 function loadRuns() {
   if (!fs.existsSync(ROOT)) return [];
   return fs
@@ -73,9 +94,10 @@ function loadRuns() {
       };
       const fe = read("fe-result.json");
       const api = read("result.json");
+      const v2 = api && !Array.isArray(api) && api.version === 2;
       const kind = fe ? "FE" : api ? "BE" : null;
       const file = path.join(dir, fe ? "fe-report.html" : "report.html");
-      const cases = fe ? fe.map(feCase) : api ? api.map(apiCase) : [];
+      const cases = fe ? fe.map(feCase) : v2 ? api.cases.map(v2Case) : api ? api.map(apiCase) : [];
       return { name: d.name, dir, at: dirToDate(d.name), kind, meta: read("run.json"), report: kind && fs.existsSync(file) ? file : null, cases };
     })
     .filter((r) => r.kind) // bỏ thư mục dry-run / chạy dở không có kết quả
@@ -91,7 +113,7 @@ const caseState = (c) => (c.fail ? "fail" : c.warn ? "warn" : "ok");
 const runSummary = (run) =>
   run.kind === "FE"
     ? `${run.cases.length} case · ${sum(run.cases, "offers")} offer · ${sum(run.cases, "fail")} lệch`
-    : `${run.cases.length} lượt search · ${sum(run.cases, "merged")}/${sum(run.cases, "rules")} dòng merge · ${sum(run.cases, "fail")} FAIL · ${sum(run.cases, "warn")} WARN`;
+    : `${run.cases.length} lượt search · ${sum(run.cases, "merged")}/${sum(run.cases, "rules")} chuyến có offer · ${sum(run.cases, "fail")} FAIL · ${sum(run.cases, "warn")} WARN`;
 
 function writeIndex(runs) {
   const rows = runs

@@ -90,17 +90,42 @@ export function hasDeparted(departureDate: string, departureTime: string | null 
   return !!departureTime && departureTime.slice(0, 5) <= clock.time;
 }
 
-/** `total_price × khách + discount_amount` (null khi không có total_price). */
-export function getRuleReferenceTotal(rule: Pick<SpecialRule, "totalPrice" | "discountAmount">, seats: number): number | null {
-  return rule.totalPrice === null ? null : rule.totalPrice * seats + (rule.discountAmount ?? 0);
+type ChildPrice = { baseFare?: number | null; totalTax?: number | null; totalFee?: number | null; totalPrice: number };
+
+/** `readChildPrice`: meta_data.childPrice khi totalPrice nguyên dương, không thì null (trẻ em tính như người lớn). */
+export function readChildPrice(metaData: unknown): ChildPrice | null {
+  const cp = (metaData as any)?.childPrice;
+  return cp && Number.isInteger(cp.totalPrice) && cp.totalPrice > 0 ? cp : null;
 }
 
-/** Giá đơn vị 1 khách: base/tax/fee khi cộng đúng bằng total_price, không thì toàn bộ là fare. */
-export function getRuleUnitPrices(rule: SpecialRule): { fare: number; tax: number; fee: number; total: number } | null {
+/** `getRulePartyTotal`: total_price × NL + giá TE × TE (giá TE = childPrice.totalPrice hoặc total_price). */
+export function getRulePartyTotal(rule: Pick<SpecialRule, "totalPrice" | "metaData">, pax: { adt: number; chd: number }): number | null {
   if (rule.totalPrice === null) return null;
-  const [fare, tax, fee] = [rule.baseFare ?? 0, rule.totalTax ?? 0, rule.totalFee ?? 0];
-  if (rule.baseFare !== null && fare + tax + fee === rule.totalPrice) return { fare, tax, fee, total: rule.totalPrice };
-  return { fare: rule.totalPrice, tax: 0, fee: 0, total: rule.totalPrice };
+  const child = readChildPrice(rule.metaData)?.totalPrice ?? rule.totalPrice;
+  return rule.totalPrice * pax.adt + child * pax.chd;
+}
+
+/** `getRuleReferenceTotal`: giá dòng cả đoàn + discount_amount — vendor (gồm markup, trước voucher) phải LỚN HƠN số này. */
+export function getRuleReferenceTotal(rule: Pick<SpecialRule, "totalPrice" | "discountAmount" | "metaData">, pax: { adt: number; chd: number }): number | null {
+  const party = getRulePartyTotal(rule, pax);
+  return party === null ? null : party + (rule.discountAmount ?? 0);
+}
+
+/** Tách giá đơn vị: base/tax/fee chỉ phần nào nhập; không cộng đúng total (hoặc fare âm) thì toàn bộ là fare. */
+function splitUnit(base: number | null | undefined, tax: number | null | undefined, fee: number | null | undefined, total: number) {
+  const t = tax ?? 0;
+  const f = fee ?? 0;
+  const fare = base ?? total - t - f;
+  if (fare < 0 || fare + t + f !== total) return { fare: total, tax: 0, fee: 0, total };
+  return { fare, tax: t, fee: f, total };
+}
+
+/** `getRulePaxUnitPrices`: giá đơn vị 1 NL (cột dòng) / 1 TE (meta_data.childPrice, không có thì như NL). */
+export function getRuleUnitPrices(rule: SpecialRule, paxType: "adt" | "chd" = "adt"): { fare: number; tax: number; fee: number; total: number } | null {
+  if (rule.totalPrice === null) return null;
+  const cp = paxType === "chd" ? readChildPrice(rule.metaData) : null;
+  if (cp) return splitUnit(cp.baseFare, cp.totalTax, cp.totalFee, cp.totalPrice);
+  return splitUnit(rule.baseFare, rule.totalTax, rule.totalFee, rule.totalPrice);
 }
 
 /** Source chạy cho client lúc `now`: enabled, clientId trong clientIds, trong activeHours (giờ VN). */
@@ -207,12 +232,72 @@ export function findCheapestEconomyInventory(flight: any, price: (inv: any) => n
   return best;
 }
 
-/** `{fareType}|{inventoryId}|{số khách}|{reference}` (§3.1). */
-export function parseSpecialFlightValue(value: unknown): { fareType: string; inventoryId: string; seats: number; reference: string } | null {
+export type ParsedFlightValue = {
+  fareType: string;
+  inventoryId: string;
+  seats: number;
+  leg: number;
+  flightNumber: string;
+  origin: string;
+  destination: string;
+  departureDate: string | null;
+  departureTime: string | null;
+  legacy: boolean;
+};
+
+const FLIGHT_VALUE_PATTERN = new RegExp(String.raw`^(\d)([A-Z0-9]+?)(${SPECIAL_FARE_TYPES.join("|")})([A-Z]{3})([A-Z]{3})(\d{8})(\d{2})(\d{2})(\d{2})([0-9a-f]{32})$`);
+
+/**
+ * `parseSpecialFareFlightValue` (§3.1): `{leg}{số hiệu}{fareType}{đi}{đến}{yyyyMMdd}{HHmm}{số khách 2 số}{inventoryId bỏ gạch}`.
+ * Vẫn đọc format cũ `{fareType}|{inventoryId}|{số khách}|{reference}` (legacy = true).
+ */
+export function parseSpecialFlightValue(value: unknown): ParsedFlightValue | null {
   if (typeof value !== "string") return null;
-  const [fareType, inventoryId, seats, ...rest] = value.split("|");
-  if (!(SPECIAL_FARE_TYPES as readonly string[]).includes(fareType) || !inventoryId || !rest.length) return null;
-  return { fareType, inventoryId, seats: Number(seats), reference: rest.join("|") };
+  if (value.includes("|")) {
+    const [fareType, inventoryId, seats, ...rest] = value.split("|");
+    if (!(SPECIAL_FARE_TYPES as readonly string[]).includes(fareType) || !inventoryId || !rest.length) return null;
+    const ref = rest.join("|");
+    return { fareType, inventoryId, seats: Number(seats), leg: 0, flightNumber: "", origin: "", destination: "", departureDate: fareType === "ISCH" && /^\d{4}-\d{2}-\d{2}$/.test(ref) ? ref : null, departureTime: null, legacy: true };
+  }
+  const m = FLIGHT_VALUE_PATTERN.exec(value);
+  if (!m) return null;
+  const [, leg, flightNumber, fareType, origin, destination, d, hh, mm, seats, id] = m;
+  return {
+    fareType,
+    inventoryId: `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`,
+    seats: Number(seats),
+    leg: Number(leg),
+    flightNumber,
+    origin,
+    destination,
+    departureDate: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`,
+    departureTime: `${hh}:${mm}`,
+    legacy: false,
+  };
+}
+
+/** Chỗ phí + thuế chứa được discount (`allocateDiscountIntoInventories` trả null khi không đủ). */
+export function discountCapacity(inv: any): number {
+  return ["Adt", "Chd", "Inf"].reduce((sum, sfx) => {
+    const count = Number(inv[sfx.toLowerCase()]) || 0;
+    const per = Math.max(0, Math.min(Number(inv[`fee${sfx}`]) || 0, Number(inv[`total${sfx}`]) || 0)) + Math.max(0, Math.min(Number(inv[`tax${sfx}`]) || 0, Number(inv[`total${sfx}`]) || 0));
+    return sum + per * count;
+  }, 0);
+}
+
+/** Inventory rẻ nhất (không phải vé đặc biệt) của chuyến theo `price`, mọi hạng hoặc chỉ Economy — `findCheapestInventory`. */
+export function findCheapestVendorInventory(flight: any, price: (inv: any) => number, economyOnly: boolean): any | null {
+  let best: any = null;
+  let bestPrice = Infinity;
+  for (const inv of flight?.inventories ?? []) {
+    if (specialTypeOf(inv) || (economyOnly && !isEconomyCabin(inv.cabinClass))) continue;
+    const p = price(inv);
+    if (p < bestPrice) {
+      best = inv;
+      bestPrice = p;
+    }
+  }
+  return best;
 }
 
 /** Ngày bay trong flightValue ARS: 8 chữ số ngay sau mã chặng (`readVendorFlightValueDate`). */
