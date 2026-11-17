@@ -9,6 +9,7 @@ import { WebSearchClient, WebSystems, loginWebApi } from "../helpers/webSearchCl
 import { MetasearchToolPage } from "../pages/metasearch/MetasearchToolPage";
 import { labelTab, launchReviewBrowser } from "../helpers/reviewBrowser";
 import { CompareResult, DetailRow, FareItem, compareMetaAgainstWeb, markNearDeparture } from "../helpers/metasearchCompareV2";
+import { FeCheckResult, feVerdict, runFeCheck, writeFeReport } from "../helpers/metasearchFeCheck";
 import {
   AIRPORT_CATALOG,
   AIRPORTS_FILE,
@@ -324,6 +325,8 @@ const WEB_URL = (process.env.META_COMPARE_WEB_URL || "https://dev.triphubs.vn").
  * BOOKING_LIMIT item / điều kiện (bookingLimit trong JSON), chia đều theo system. Cờ --booking-limit N|all, --booking-concurrency N, --no-booking.
  */
 const BOOKING_ENABLED = process.env.META_BOOKING !== "0";
+/** --fe: sau khi so meta ↔ API, mở trang kết quả web (1 chiều) → danh sách web có khớp API và meta không (fe-report.html). */
+const FE_CHECK = process.env.META_FE === "1";
 const bookingLimit = process.env.META_BOOKING_LIMIT || (DATA.bookingLimit ?? 20);
 if (bookingLimit !== "all" && !(Number.isInteger(Number(bookingLimit)) && Number(bookingLimit) > 0)) {
   throw new Error(`bookingLimit không hợp lệ: ${JSON.stringify(bookingLimit)} — cần số nguyên > 0 hoặc "all" (bỏ bước này: --no-booking)`);
@@ -653,6 +656,7 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
     );
     console.log(`[metasearch-v2] ${AIRPORT_STATUS}`);
     const reports: ConditionReport[] = [];
+    const feEntries: Parameters<typeof writeFeReport>[1] = [];
 
     for (const c of conditions) {
       await test.step(`${c.id}: ${c.from}->${c.to} ${c.departDate}${c.returnDate ? "/" + c.returnDate : ""} — ${c.description}`, async () => {
@@ -776,6 +780,22 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
         }
         const bookingNote = bookingVerdict(booking);
 
+        // --fe: danh sách web (FE) ↔ API (response chính trang nhận) ↔ meta — chỉ 1 chiều.
+        let fe: FeCheckResult | undefined;
+        if (FE_CHECK) {
+          const feEntry = { id: c.id, route, dates, pax };
+          if (c.itinerary) feEntries.push({ ...feEntry, skipped: "khứ hồi — FE chỉ kiểm 1 chiều" });
+          else if (webRes.timedOut || !metaOk) feEntries.push({ ...feEntry, skipped: "web hoặc meta lỗi" });
+          else {
+            test.setTimeout(testInfo.timeout + 6 * 60_000);
+            fe = await runFeCheck(page, { webUrl, from: c.from, to: c.to, adults: c.adults, children: c.children, infants: c.infants, metaItems, dir: path.join(runDir, "fe", c.id) });
+            feEntries.push({ ...feEntry, fe });
+            console.log(`    ${feVerdict(fe)}`);
+          }
+          writeFeReport(path.join(runDir, "fe-report.html"), feEntries, startedAt);
+        }
+        const feNote = fe ? feVerdict(fe) : "";
+
         // 1 bên không lấy được dữ liệu thì không được kết luận KHỚP (0 = 0 chỉ là do thiếu dữ liệu).
         const comparison = webRes.timedOut || !metaOk
           ? `KHÔNG SO ĐƯỢC (${[webRes.timedOut && `web ${webRes.error}`, !metaOk && "meta lỗi"].filter(Boolean).join(", ")})`
@@ -791,7 +811,7 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
                 result.webOnly && `chỉ web có ${result.webOnly}`,
                 firstRun && `lần search đầu lệch giá ${firstRun.priceDiffs} (search lại hết ${firstRun.cleared})`,
               ].filter(Boolean).join(", ");
-        const verdict = bookingNote ? `${comparison} · ${bookingNote}` : comparison;
+        const verdict = [comparison, bookingNote, feNote].filter(Boolean).join(" · ");
         const deeplink = checkDeeplink(metaRes.data.fareData?.[0]?.dayViewDeeplinks, c);
 
         summaryCsv.append([{
@@ -902,5 +922,6 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
     }
     console.log(`[metasearch-v2] Xong. Báo cáo: ${path.join(runDir, "report.html")}`);
     if (BOOKING_ENABLED) console.log(`[metasearch-v2] Báo cáo đặt chỗ: ${path.join(runDir, "booking-report.html")}`);
+    if (FE_CHECK) console.log(`[metasearch-v2] Báo cáo FE ↔ API ↔ Meta: ${path.join(runDir, "fe-report.html")}`);
   });
 });

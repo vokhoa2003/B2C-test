@@ -17,6 +17,7 @@
     "compare:metasearch:review": "node scripts/compare-metasearch.js --review",
     "compare:metasearch:open": "node scripts/metasearch-reports.js --live",
     "compare:metasearch:v2": "node scripts/compare-metasearch-v2.js",
+    "compare:metasearch:v2:fe": "node scripts/compare-metasearch-v2.js --fe --no-booking",
     "compare:metasearch:v2:review": "node scripts/compare-metasearch-v2.js --review",
     "compare:metasearch:v2:clear": "node scripts/compare-metasearch-v2.js --clear-history",
     "compare:metasearch:v2:reports": "node scripts/metasearch-reports-v2.js",

@@ -32,12 +32,19 @@ const near = (a: number | null, b: number) => a != null && Math.abs(a - b) <= 1;
 
 /** Giá UI có giải thích được bằng giá API không. Trả về ghi chú nếu khớp, null nếu lệch. */
 function explainPrice(ui: UiCard, exp: ExpectedCard): string | null {
-  const gross = Math.round(exp.price.perPax);
   const pax = Math.max(exp.price.adt + exp.price.chd + exp.price.inf, 1);
-  if (near(ui.priceMain, gross)) return "";
-  if (ui.voucherBadge && near(ui.priceMain, Math.max(0, exp.price.perPax - ui.voucherBadge / pax))) {
-    if (ui.priceStrike != null && !near(ui.priceStrike, gross)) return null;
-    return `đã trừ voucher ${fmt(ui.voucherBadge)} ÷ ${pax} khách`;
+  // Card hiện giá / khách (bản cũ) hoặc TỔNG cả đoàn (FE từ 11/2026: "Bao gồm thuế phí" cho mọi khách).
+  const modes = [
+    { gross: exp.price.perPax, label: "", voucher: (b: number) => b / pax, voucherNote: (b: number) => `đã trừ voucher ${fmt(b)} ÷ ${pax} khách` },
+    ...(pax > 1 ? [{ gross: exp.price.perPax * pax, label: `card hiện tổng ${pax} khách`, voucher: (b: number) => b, voucherNote: (b: number) => `card hiện tổng ${pax} khách, đã trừ voucher ${fmt(b)}` }] : []),
+  ];
+  for (const m of modes) {
+    const gross = Math.round(m.gross);
+    if (near(ui.priceMain, gross)) return m.label;
+    if (ui.voucherBadge && near(ui.priceMain, Math.max(0, m.gross - m.voucher(ui.voucherBadge)))) {
+      if (ui.priceStrike != null && !near(ui.priceStrike, gross)) continue;
+      return m.voucherNote(ui.voucherBadge);
+    }
   }
   return null;
 }

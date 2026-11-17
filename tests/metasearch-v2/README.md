@@ -95,6 +95,22 @@ yarn compare:metasearch:v2 --case ROUTE --route dom --count 7  # mọi case ch�
 yarn compare:metasearch:v2 --count 40                          # chạy hết 40 case 1 lượt
 ```
 
+## Danh sách web (FE) ↔ API ↔ Meta — cờ `--fe`
+
+Sau khi so meta ↔ API, với mỗi điều kiện **1 chiều** tool mở trang kết quả web (bỏ `class=economy`), cuộn hết, đọc mọi card rồi so:
+
+- **FE ↔ API**: card so với response `/flights/search/` **chính trang nhận** (logic `fe:flight`): giờ đi/đến, điểm dừng, +ngày, giá, hành lý, số vé; card API có mà web không hiện.
+- **FE ↔ Meta**: mỗi chuyến meta có → card cùng số hiệu + giờ đi/đến; giá card (trước voucher) = giá meta rẻ nhất của chuyến (`totalAmount + estimatedVoucherDiscount`).
+  Số hiệu meta thiếu mã hãng (`6002`) được gắn mã hãng (`VN6002`) trước khi so.
+- Card web hiện **tổng cả đoàn** khi nhiều khách (FE từ 11/2026) — tool nhận cả giá / khách lẫn tổng đoàn và ghi rõ kiểu nào.
+
+```bash
+yarn compare:metasearch:v2:fe --from SGN --to HAN --depart tomorrow --adt 1     # = --fe --no-booking
+yarn compare:metasearch:v2 --fe --count 5                                       # ghép với mọi cờ khác
+```
+
+Báo cáo: `fe-report.html` cạnh `report.html` (card lệch có ảnh chụp); kết luận FE ghép vào cột verdict. Khứ hồi bỏ qua.
+
 ## Dữ liệu web
 
 Đặt `WEB_API_TOKEN` trong `.env` để tool gọi thẳng API web thay vì bắt qua browser (browser không đọc được response lớn như GALILEO_NDC ~10 MB) — cách lấy token xem [v1 mục 1](../metasearch/README.md#1-chuẩn-bị). Áp dụng cho cả v1 lẫn v2.
