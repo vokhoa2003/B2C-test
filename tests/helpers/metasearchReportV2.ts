@@ -73,6 +73,8 @@ export type ConditionReport = {
   rerunCommand?: string;
   /** Kết quả mở deeplink tới trang đặt chỗ (bỏ trống khi --no-booking hoặc meta lỗi). */
   booking?: BookingSummary;
+  /** --fe: HTML phần giao diện web ↔ API ↔ meta (bảng + ảnh card), dựng sẵn bởi metasearchFeCheck.feEntryHtml. */
+  feHtml?: string;
   result: CompareResult;
 };
 
@@ -289,6 +291,7 @@ export function writeHtmlReport(filePath: string, conditions: ConditionReport[],
         </ul>
         ${c.rerunCommand ? `<pre class="rerun">${esc(c.rerunCommand)}</pre>` : ""}
         ${bookingSection(c)}
+        ${c.feHtml ?? ""}
         <h3>Chi tiết từng hành trình (${c.result.rows.length})</h3>
         ${detailView(c.id, c.result.rows, DETAIL_LABELS)}
       </section>`;

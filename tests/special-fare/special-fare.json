@@ -26,8 +26,9 @@
     ]
   },
   "series": {
-    "_doc": "Giá DB (total_price) của SERIES đã cộng markup. markupPerPax = số tiền markup / khách đã cộng → report tính giá gốc = giá DB − markupPerPax và markup tối đa còn thoả điều kiện (giá kho + discount < Eco API).",
-    "markupPerPax": 400000
+    "_doc": "Giá DB (total_price) của SERIES = giá gốc + markup. markupPerPax = markup / khách đang cộng → giá gốc = giá DB − markupPerPax. Report đề xuất markup (màu hồng) = mức cao nhất mà giá gốc + markup + discount < Eco API, làm tròn xuống theo markupStep.",
+    "markupPerPax": 400000,
+    "markupStep": 10000
   },
   "meta": {
     "_doc": "Sau khi kiểm API TE: search metasearch (tài khoản META_* trong .env) cùng điều kiện, đối chiếu offer đặc biệt theo số hiệu chuyến.",

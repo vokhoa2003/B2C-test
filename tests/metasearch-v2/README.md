@@ -109,7 +109,24 @@ yarn compare:metasearch:v2:fe --from SGN --to HAN --depart tomorrow --adt 1     
 yarn compare:metasearch:v2 --fe --count 5                                       # ghép với mọi cờ khác
 ```
 
-Báo cáo: `fe-report.html` cạnh `report.html` (card lệch có ảnh chụp); kết luận FE ghép vào cột verdict. Khứ hồi bỏ qua.
+Báo cáo: `fe-report.html` cạnh `report.html` (card lệch có ảnh chụp); kết luận FE ghép vào cột verdict.
+
+### Khứ hồi (web uat 11/2026 — `isComboFare.ts`)
+
+Web hiện khứ hồi 2 kiểu: **combo** (fare Galileo, hoặc VN / 9G có cả đi + về trong 1 fare) = 1 card 2 dòng, giá trọn gói,
+chỉ ở bước chọn chiều đi; **2 chặng lẻ** = chọn card chiều đi → bấm "Chọn" → danh sách chiều về. Tool:
+
+1. đọc toàn bộ danh sách chiều đi (cuộn tối đa 2000 card), chụp từng card combo / chiều đi dùng tới;
+2. bấm "Chọn" 1 chuyến đi lẻ để sang danh sách chiều về (giá chiều về không phụ thuộc chiều đi đã chọn), chụp card chiều về;
+3. với mỗi hành trình meta ↔ API đã ghép (gộp các hạng — card chỉ hiện hạng rẻ nhất):
+   - combo: card combo cùng 2 chặng; giá = giá web rẻ nhất của combo (API) và = giá meta rẻ nhất (+ voucher);
+   - 2 chặng lẻ: card đi = giá API chiều đi, card về = giá API chiều về, tổng = giá meta.
+   FE hiện mỗi fare 1 card → nhiều card cùng hành trình thì lấy card gần giá API nhất, ghi chú các giá còn lại.
+
+```bash
+yarn compare:metasearch:v2:fe --from SGN --to SIN --trip rt --depart +10 --return +14 --adt 1
+yarn compare:metasearch:v2 --airline 9G --route international --trip rt --no-booking --count 20 --fe
+```
 
 ## Dữ liệu web
 

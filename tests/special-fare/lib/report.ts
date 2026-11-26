@@ -52,8 +52,8 @@ function slimRow(r: FlightRow) {
 }
 
 const STYLE = `
-:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2433;--muted:#667085;--line:#e4e7ec;--accent:#1f6feb;--pass:#067647;--fail:#b42318;--warn:#b54708;--info:#475467;--failbg:#fdecec;--warnbg:#fff4e5}
-@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1f26;--fg:#e6e8ee;--muted:#98a2b3;--line:#2c333d;--accent:#58a6ff;--pass:#47cd89;--fail:#f97066;--warn:#fdb022;--info:#98a2b3;--failbg:#2d1517;--warnbg:#2b2112}}
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2433;--muted:#667085;--line:#e4e7ec;--accent:#1f6feb;--pass:#067647;--fail:#b42318;--warn:#b54708;--info:#475467;--failbg:#fdecec;--warnbg:#fff4e5;--mis:#6941c6;--misbg:#f4f3ff;--sug:#c11574;--sugbg:#fdf2fa}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1f26;--fg:#e6e8ee;--muted:#98a2b3;--line:#2c333d;--accent:#58a6ff;--pass:#47cd89;--fail:#f97066;--warn:#fdb022;--info:#98a2b3;--failbg:#2d1517;--warnbg:#2b2112;--mis:#b692f6;--misbg:#221a3a;--sug:#f670c7;--sugbg:#3a1530}}
 *{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:16px}
 h1{font-size:20px;margin:0 0 4px}.muted{color:var(--muted)}a{color:var(--accent)}code{font-size:12px;overflow-wrap:anywhere}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 6px;border-bottom:1px solid var(--line)}
@@ -63,7 +63,9 @@ h1{font-size:20px;margin:0 0 4px}.muted{color:var(--muted)}a{color:var(--accent)
 details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:10px 0}summary{cursor:pointer;font-weight:600}
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
 th{font-weight:600;color:var(--muted);font-size:12px;white-space:nowrap}.n{text-align:right;white-space:nowrap}
-tr.FAIL{background:var(--failbg)}tr.WARN{background:var(--warnbg)}
+tr.FAIL{background:var(--failbg)}tr.WARN{background:var(--warnbg)}tr.MISMATCH{background:var(--misbg)}
+.b.MISMATCH{color:var(--mis);border-color:var(--mis)}tr.MISMATCH td:first-child{box-shadow:inset 3px 0 var(--mis)}
+.SUGGEST{display:inline-block;margin-top:3px;padding:1px 6px;border-radius:4px;background:var(--sugbg);color:var(--sug);font-weight:600}
 .b{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:0 6px;border:1px solid currentColor}
 .PASS{color:var(--pass)}.FAIL{color:var(--fail)}.WARN{color:var(--warn)}.INFO{color:var(--info)}
 ul{margin:4px 0;padding-left:18px}li{margin:1px 0}.sum{display:flex;flex-wrap:wrap;gap:12px;margin:4px 0}
@@ -84,8 +86,15 @@ function spreadCell(x: FlightRow) {
     return (s.margin ?? 0) > 0
       ? `dư <b class="PASS">${sign(s.margin ?? 0)}</b><br><span class="muted">giá kho nâng được tới ${money(s.maxUnitPrice)}/khách<br>giá bán thực ${money(s.sellingTotal)}</span>`
       : `thiếu <b class="FAIL">${money(-(s.margin ?? 0))}</b><br><span class="muted">cần hạ giá kho ≤ ${money(s.maxUnitPrice)}/khách</span>`;
+  const cur = s.markupPerPax ?? 0;
+  const suggest =
+    s.baseUnitPrice == null
+      ? ""
+      : s.suggestedMarkup == null
+        ? `<br><span class="SUGGEST">không markup nào thoả — giá gốc + discount ≥ API</span>`
+        : `<br><span class="SUGGEST">đề xuất markup ${money(s.suggestedMarkup)}/khách${s.suggestedMarkup < cur ? ` (giảm ${money(cur - s.suggestedMarkup)} để còn bán)` : s.suggestedMarkup > cur ? ` (còn tăng được ${money(s.suggestedMarkup - cur)})` : ""}</span>`;
   const markup = s.baseUnitPrice != null
-    ? `<br><span class="muted">giá gốc ${money(s.baseUnitPrice)}/khách + markup ${money(s.markupPerPax ?? 0)}</span><br>markup tối đa còn thoả <b class="${(s.maxMarkupPerPax ?? 0) >= (s.markupPerPax ?? 0) ? "PASS" : "FAIL"}">${money(s.maxMarkupPerPax)}</b>/khách`
+    ? `<br><span class="muted">giá gốc ${money(s.baseUnitPrice)}/khách + markup ${money(cur)}</span><br>markup tối đa còn thoả <b class="${(s.maxMarkupPerPax ?? 0) >= cur ? "PASS" : "FAIL"}">${money(s.maxMarkupPerPax)}</b>/khách${suggest}`
     : "";
   return `API − giá bán = <b class="${(s.gap ?? 0) > 0 ? "PASS" : "FAIL"}">${sign(s.gap ?? 0)}</b><br><span class="muted">bán ${money(s.sellingTotal)} · dư sau discount ${sign(s.margin ?? 0)}</span>${markup}`;
 }
@@ -100,7 +109,7 @@ function apiPanel(results: CaseResult[]) {
         .map((x) => {
           const db = x.rule ? `<code>${esc(x.rule.id.slice(0, 8))}</code> ${esc(x.dbTime ?? "giờ: —")}<br>kho ${money(x.rule.totalPrice)} · disc ${money(x.rule.discountAmount ?? 0)}` : "—";
           const actual = x.offer ? `<b>${money(x.offer.displayTotal)}</b> <span class="muted">${esc(x.offer.inventory.cabinClass)}</span>` : "không có";
-          return `<tr class="${x.status}"><td><b>${esc(x.flightNumber)}</b></td><td>${x.fareType}</td><td>${db}</td><td>${esc(x.apiTime ?? "—")}</td><td class="n">${x.vendor ? `${money(x.vendor.total)}<br><span class="muted">${esc(x.vendor.cabin)}</span>` : "—"}</td><td class="n">${money(x.reference)}${x.conditionOk === null ? "" : x.conditionOk ? ' <span class="PASS">&lt;</span>' : ' <span class="muted">≥</span>'}</td><td>${spreadCell(x)}</td><td>${x.expected}${x.expectedTotal !== null ? `<br><b>${money(x.expectedTotal)}</b>` : ""}</td><td>${actual}</td><td>${badge(x.status)} ${esc(x.note)}<details><summary class="muted">${x.checks.length} kiểm tra</summary>${checkList(x.checks)}</details></td></tr>`;
+          return `<tr class="${x.mismatch ? "MISMATCH" : x.status}"><td><b>${esc(x.flightNumber)}</b></td><td>${x.fareType}</td><td>${db}</td><td>${esc(x.apiTime ?? "—")}</td><td class="n">${x.vendor ? `${money(x.vendor.total)}<br><span class="muted">${esc(x.vendor.cabin)}</span>` : "—"}</td><td class="n">${money(x.reference)}${x.conditionOk === null ? "" : x.conditionOk ? ' <span class="PASS">&lt;</span>' : ' <span class="muted">≥</span>'}</td><td>${spreadCell(x)}</td><td>${x.expected}${x.expectedTotal !== null ? `<br><b>${money(x.expectedTotal)}</b>` : ""}</td><td>${actual}</td><td>${x.mismatch ? `<span class="b MISMATCH">LỆCH TT</span> ` : badge(x.status)} ${esc(x.note)}<details><summary class="muted">${x.checks.length} kiểm tra</summary>${checkList(x.checks)}</details></td></tr>`;
         })
         .join("");
       return `<details ${st === "FAIL" || st === "WARN" ? "open" : ""}><summary>${head}</summary><div class="wrap"><table><tr><th>Số hiệu</th><th>Loại</th><th>Dòng DB</th><th>Giờ API</th><th class="n">API rẻ nhất (gồm markup)</th><th class="n">Kho + discount</th><th>Khoảng lệch</th><th>Kỳ vọng</th><th>API trả</th><th>Kết quả</th></tr>${rows || '<tr><td colspan="10" class="muted">Không có dòng DB nào áp vào lượt này</td></tr>'}</table></div></details>`;

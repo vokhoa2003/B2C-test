@@ -5,6 +5,7 @@ import { openResultAndCapture, saveResponses } from "../fe-flight/lib/searchCapt
 import { readCards, loadAllCards, CARD_SELECTOR, UiCard } from "../fe-flight/lib/resultReader";
 import { buildExpectedCards, legKey } from "../fe-flight/lib/expectedCards";
 import { compareCards, CardResult, CompareSummary } from "../fe-flight/lib/compareCards";
+import { FeRtResult, feRtSection } from "./metasearchFeRoundTrip";
 
 /**
  * FE (danh sách web hiển thị) ↔ API ↔ Meta, cho 1 điều kiện MỘT CHIỀU của compare:metasearch:v2 (cờ --fe).
@@ -143,13 +144,35 @@ export function feVerdict(fe: FeCheckResult | undefined): string {
 
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-export function writeFeReport(file: string, entries: { id: string; route: string; dates: string; pax: string; fe?: FeCheckResult; skipped?: string }[], startedAt: Date) {
-  const dir = path.dirname(file);
+export type FeEntry = { id: string; route: string; dates: string; pax: string; fe?: FeCheckResult; rt?: FeRtResult; skipped?: string };
+
+/** CSS phần FE, gói trong `.fe-block` để nhúng vào report.html của meta v2 mà không đụng style cũ. */
+export const FE_BLOCK_STYLE = `<style>
+.fe-block{--fe-muted:#667085;--fe-line:#e4e7ec;--fe-pass:#067647;--fe-fail:#b42318;--fe-warn:#b54708;--fe-failbg:#fdecec;--fe-warnbg:#fff4e5;--fe-card:#fff}
+@media (prefers-color-scheme:dark){.fe-block{--fe-muted:#98a2b3;--fe-line:#2c333d;--fe-pass:#47cd89;--fe-fail:#f97066;--fe-warn:#fdb022;--fe-failbg:#2d1517;--fe-warnbg:#2b2112;--fe-card:#1a1f26}}
+.fe-block details{background:var(--fe-card);border:1px solid var(--fe-line);border-radius:10px;padding:8px 12px;margin:10px 0}.fe-block summary{cursor:pointer;font-weight:600}
+.fe-block .muted{color:var(--fe-muted)}.fe-block .wrap{overflow-x:auto}.fe-block table{border-collapse:collapse;width:100%;font-size:13px}
+.fe-block th,.fe-block td{border-bottom:1px solid var(--fe-line);padding:4px 8px;text-align:left;vertical-align:top}.fe-block th{color:var(--fe-muted);font-size:12px}.fe-block .n{text-align:right;white-space:nowrap}
+.fe-block tr.FAIL{background:var(--fe-failbg)}.fe-block tr.WARN{background:var(--fe-warnbg)}.fe-block .b{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:0 6px;border:1px solid currentColor}
+.fe-block .PASS{color:var(--fe-pass)}.fe-block .FAIL{color:var(--fe-fail)}.fe-block .WARN{color:var(--fe-warn)}
+.fe-block img{display:block;max-width:min(100%,640px);border:1px solid var(--fe-line);border-radius:6px;margin:4px 0}
+.fe-block .shots{display:flex;flex-wrap:wrap;gap:8px}.fe-block .shots figure{margin:0;max-width:min(100%,640px)}.fe-block figcaption{font-size:12px;color:var(--fe-muted)}
+</style>`;
+
+/** HTML 1 điều kiện (1 chiều hoặc khứ hồi); ảnh trỏ tương đối từ `dir` (thư mục chứa file report). */
+export function feEntryHtml(e: FeEntry, dir: string, forceOpen = false): string {
   const rel = (p: string) => path.relative(dir, p).split(path.sep).join("/");
-  const sections = entries
-    .map((e) => {
+  return (() => {
       const head = `${esc(e.id)} · ${esc(e.route)} · ${esc(e.dates)} · ${esc(e.pax)}`;
       if (e.skipped) return `<details><summary class="muted">${head} — bỏ qua: ${esc(e.skipped)}</summary></details>`;
+      if (e.rt) {
+        const rt = e.rt;
+        const link = `<a href="${esc(rt.url)}">${esc(rt.url)}</a>`;
+        if (rt.error) return `<details open><summary><span class="b FAIL">LỖI</span> ${head}</summary><p>${link}</p><p class="FAIL">${esc(rt.error)}</p></details>`;
+        const c = rt.counts;
+        const st = c.apiDiff + c.metaDiff + c.missing ? "FAIL" : c.small || rt.rows.some((r) => r.vsApi === "KHÔNG KIỂM") ? "WARN" : "PASS";
+        return `<details ${st !== "PASS" || forceOpen ? "open" : ""}><summary><span class="b ${st}">${st === "PASS" ? "KHỚP" : st === "WARN" ? "CẢNH BÁO" : "LỆCH"}</span> ${head} <span class="muted">· khứ hồi · ${c.combo} combo + ${c.split} cặp lẻ · ${(rt.ms / 1000).toFixed(0)}s</span></summary><p class="muted">${link}</p>${feRtSection(rt, dir)}</details>`;
+      }
       const fe = e.fe!;
       const link = `<a href="${esc(fe.url)}">${esc(fe.url)}</a>`;
       if (fe.error) return `<details open><summary><span class="b FAIL">LỖI</span> ${head}</summary><p>${link}</p><p class="FAIL">${esc(fe.error)}</p></details>`;
@@ -166,14 +189,18 @@ export function writeFeReport(file: string, entries: { id: string; route: string
       const metaRows = m.rows
         .map((r) => `<tr class="${r.status === "KHỚP" ? "" : r.status === "Lệch giá dưới 1k" ? "WARN" : "FAIL"}"><td>${esc(r.key)}</td><td>${esc(r.system)} ${esc(r.cabin)}</td><td class="n">${fmt(r.metaPerPax)}</td><td class="n">${fmt(r.cardGross)}${r.cardShown != null && r.cardShown !== r.cardGross ? `<br><span class="muted">hiện ${fmt(r.cardShown)} (sau voucher)</span>` : ""}</td><td>${esc(r.status)}</td><td>${esc(r.note)}</td></tr>`)
         .join("");
-      const shots = fe.shots.map((s) => `<img src="${esc(rel(s))}" alt="card" loading="lazy">`).join("");
-      return `<details ${st !== "PASS" ? "open" : ""}><summary><span class="b ${st}">${st === "PASS" ? "KHỚP" : st === "WARN" ? "CẢNH BÁO" : "LỆCH"}</span> ${head} <span class="muted">· ${fe.uiCards} card${fe.loadedAll ? "" : " (chưa cuộn hết)"} · ${(fe.ms / 1000).toFixed(0)}s</span></summary><p class="muted">${link}</p>
+      const shots = fe.shots.length ? `<h3>Ảnh card có vấn đề</h3><div class="shots">${fe.shots.map((s) => `<figure><img src="${esc(rel(s))}" alt="card" loading="lazy"><figcaption>${esc(path.basename(s))}</figcaption></figure>`).join("")}</div>` : "";
+      return `<details ${st !== "PASS" || forceOpen ? "open" : ""}><summary><span class="b ${st}">${st === "PASS" ? "KHỚP" : st === "WARN" ? "CẢNH BÁO" : "LỆCH"}</span> ${head} <span class="muted">· ${fe.uiCards} card${fe.loadedAll ? "" : " (chưa cuộn hết)"} · ${(fe.ms / 1000).toFixed(0)}s</span></summary><p class="muted">${link}</p>
 <h3>FE ↔ API <small class="muted">${a.summary.ok}/${a.summary.uiCards} card khớp · lệch ${a.summary.mismatched} · không có trong API ${a.summary.notInApi} · API có mà web không hiện ${a.summary.missingOnUi.length}</small></h3>
 ${apiRows ? `<div class="wrap"><table><tr><th>Chuyến (số hiệu | đi | đến)</th><th>Trạng thái</th><th>Khác nhau</th></tr>${apiRows}</table></div>` : '<p class="PASS">Mọi card khớp API</p>'}
 <h3>FE ↔ Meta <small class="muted">${m.ok}/${m.rows.length} chuyến meta khớp · lệch ${m.diff} · &lt;1k ${m.small} · không có trên FE ${m.missing} · card chỉ web có ${m.feOnly}</small></h3>
 <div class="wrap"><table><tr><th>Chuyến</th><th>System · hạng meta</th><th class="n">Meta / khách</th><th class="n">Card / khách (gốc)</th><th>Trạng thái</th><th>Ghi chú</th></tr>${metaRows || '<tr><td colspan="6" class="muted">Meta không có chuyến 1 chiều đúng chặng</td></tr>'}</table></div>${shots}</details>`;
-    })
-    .join("");
+  })();
+}
+
+export function writeFeReport(file: string, entries: FeEntry[], startedAt: Date) {
+  const dir = path.dirname(file);
+  const sections = entries.map((e) => feEntryHtml(e, dir)).join("");
   const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FE vs API vs Meta</title><style>
 :root{--bg:#f6f7f9;--card:#fff;--fg:#1d2433;--muted:#667085;--line:#e4e7ec;--accent:#1f6feb;--pass:#067647;--fail:#b42318;--warn:#b54708;--failbg:#fdecec;--warnbg:#fff4e5}
 @media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1f26;--fg:#e6e8ee;--muted:#98a2b3;--line:#2c333d;--accent:#58a6ff;--pass:#47cd89;--fail:#f97066;--warn:#fdb022;--failbg:#2d1517;--warnbg:#2b2112}}
@@ -183,6 +210,6 @@ details{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}th{color:var(--muted);font-size:12px}.n{text-align:right;white-space:nowrap}
 tr.FAIL{background:var(--failbg)}tr.WARN{background:var(--warnbg)}.b{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:0 6px;border:1px solid currentColor}
 .PASS{color:var(--pass)}.FAIL{color:var(--fail)}.WARN{color:var(--warn)}img{max-width:100%;border:1px solid var(--line);border-radius:6px;margin:4px 0}
-</style></head><body><h1>Danh sách web ↔ API ↔ Meta</h1><p class="muted">${startedAt.toLocaleString("vi-VN")} · ${entries.length} điều kiện · FE↔API: card web so với response chính trang nhận · FE↔Meta: giá/khách card (trước voucher) = (totalAmount + voucher meta) ÷ khách, item meta rẻ nhất mỗi chuyến</p>${sections}</body></html>`;
+</style>${FE_BLOCK_STYLE}</head><body class="fe-block"><h1>Danh sách web ↔ API ↔ Meta</h1><p class="muted">${startedAt.toLocaleString("vi-VN")} · ${entries.length} điều kiện · FE↔API: card web so với response chính trang nhận · FE↔Meta: giá/khách card (trước voucher) = (totalAmount + voucher meta) ÷ khách, item meta rẻ nhất mỗi chuyến</p>${sections}</body></html>`;
   fs.writeFileSync(file, html);
 }

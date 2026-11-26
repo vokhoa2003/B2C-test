@@ -26,7 +26,8 @@ export type MetaRow = {
 const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString("vi-VN"));
 const sys = (s: unknown) => String(s ?? "").replace(/^_+/, "").toUpperCase();
 
-export function compareMeta(rows: FlightRow[], metaFareData: any[], system: string, metaInactive: Partial<Record<string, string | null>>): MetaRow[] {
+/** `fareTypes`: loại vé đang kiểm (theo --source) — offer meta loại khác bỏ qua, không báo "chỉ meta có". */
+export function compareMeta(rows: FlightRow[], metaFareData: any[], system: string, metaInactive: Partial<Record<string, string | null>>, fareTypes?: string[]): MetaRow[] {
   const items = new Map<string, MetaItem[]>();
   for (const item of metaFareData) {
     if (sys(item.system) !== sys(system)) continue;
@@ -51,7 +52,7 @@ export function compareMeta(rows: FlightRow[], metaFareData: any[], system: stri
     const checks: { status: CheckStatus; text: string }[] = [];
     if (hit) {
       seen.add(hit.flightValue);
-      checks.push(Math.abs(hit.total - o.displayTotal) <= 1 ? { status: "PASS", text: `meta = TE ${money(o.displayTotal)}` } : { status: "FAIL", text: `giá meta ${money(hit.total)} ≠ TE ${money(o.displayTotal)}` });
+      checks.push(Math.abs(hit.total - o.displayTotal) <= 1 ? { status: "PASS", text: `meta = TE ${money(o.displayTotal)}` } : { status: "WARN", text: `giá meta ${money(hit.total)} ≠ TE ${money(o.displayTotal)}` });
       if (hit.voucher) checks.push({ status: "FAIL", text: `meta áp voucher ${money(hit.voucher)} cho vé đặc biệt (excludeAutoApplyVoucher)` });
       if (o.inventory.excludeFees && hit.serviceFee) checks.push({ status: "FAIL", text: `meta cộng phí ${money(hit.serviceFee)} cho hạng excludeFees` });
     } else if (off) {
@@ -69,7 +70,7 @@ export function compareMeta(rows: FlightRow[], metaFareData: any[], system: stri
   }
   // Offer đặc biệt chỉ có ở meta.
   for (const [key, list] of items) {
-    for (const m of list.filter((m) => m.fareType && !seen.has(m.flightValue))) {
+    for (const m of list.filter((m) => m.fareType && !seen.has(m.flightValue) && (!fareTypes || fareTypes.includes(m.fareType)))) {
       out.push({ key, flightNumber: key.split("|")[0], fareType: m.fareType!, teTotal: null, teFlightValue: null, meta: m, others: list.filter((x) => x !== m), status: "WARN", note: `meta có ${m.fareType} ${money(m.total)} mà TE không có (search khác thời điểm / client)` });
     }
   }

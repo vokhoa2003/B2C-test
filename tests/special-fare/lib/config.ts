@@ -21,7 +21,7 @@ export type SpecialFareConfig = {
     preferRoutes: string[];
   };
   /** Giá DB của SERIES đã cộng markup; markupPerPax = phần markup / khách → giá gốc = total_price − markupPerPax. */
-  series: { markupPerPax: number };
+  series: { markupPerPax: number; markupStep: number };
   meta: { enabled: boolean };
   fe: { enabled: boolean; maxCases: number; perSource: number };
 };
@@ -32,7 +32,7 @@ const DEFAULTS: SpecialFareConfig = {
   maxCases: 60,
   searchTimeoutMs: 180_000,
   skyjoy: { maxSearches: 6, maxRoutesPerDay: 2, daysAhead: 1, maxDays: 3, preferRoutes: ["HAN-SGN", "SGN-HAN"] },
-  series: { markupPerPax: 0 },
+  series: { markupPerPax: 0, markupStep: 10_000 },
   meta: { enabled: true },
   fe: { enabled: true, maxCases: 6, perSource: 2 },
 };

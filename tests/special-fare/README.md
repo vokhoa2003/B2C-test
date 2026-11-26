@@ -50,7 +50,16 @@ Sửa file này thay vì gõ cờ (cờ dòng lệnh vẫn ghi đè):
 - Đủ điều kiện mà không có offer → **FAIL** (SERIES, CHARTER). SkyJoy cần thêm SkyJoy live còn chỗ (test không gọi được):
   lượt đã có ISSK khác → INFO; cả lượt không có ISSK nào → **WARN**.
 - Không đủ điều kiện mà vẫn có offer → **FAIL**.
-- Dòng DB có số hiệu nhưng API không có chuyến, hoặc **lệch giờ bay** (DB 10:00, API 13:00) → **WARN**.
+- Dòng DB có số hiệu nhưng API không có chuyến, hoặc **lệch giờ bay** (DB 10:00, API 13:00) → **LỆCH TT** (nền **tím**, tách khỏi lệch giá).
+- Có offer dù giá kho + discount ≥ giá API → **FAIL — lỗi nghiệp vụ**.
+- Meta ↔ API lệch giá → **WARN**.
+
+### SERIES — giá gốc và markup đề xuất (`special-fare.json → series`)
+
+Giá DB = **giá gốc + markup**. Đặt `markupPerPax` (markup / khách đang cộng) → report tính giá gốc = giá DB − markup và
+**markup đề xuất** (ô **hồng**) = mức cao nhất mà giá gốc + markup + discount **<** Eco API, làm tròn xuống theo `markupStep`
+(mặc định 10.000). VD giá gốc 1.350.000, discount 200.000, Eco API 1.821.981 → markup tối đa 271.980 → đề xuất 270.000
+(markup đang đặt 400.000 → giảm 130.000 để còn bán). Không có markup nào thoả → ghi "giá gốc + discount ≥ API".
 - Offer có trong API → kiểm `flightValue` (format `{leg}{số hiệu}{fareType}{đi}{đến}{yyyyMMdd}{HHmm}{khách}{inventoryId}`),
   giá từng loại khách, cờ `excludeFees` / `excludeAutoApplyVoucher`, `fareBasis`, cabin; ISCH: `fees = []`, `seat = available_slots`, `startTime`.
 - Khứ hồi / có em bé → không được có offer nào.

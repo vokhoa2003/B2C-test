@@ -64,6 +64,8 @@ export type FlightRow = {
   /** Giá kho cả đoàn + discount. */
   reference: number | null;
   conditionOk: boolean | null;
+  /** Lệch THÔNG TIN DB ↔ API (giờ bay, API không có chuyến) — report tô tím, tách khỏi lệch giá. */
+  mismatch: string | null;
   /**
    * Khoảng lệch giá API ↔ kho (chỉ khi API có chuyến):
    *   - SKYJOY: `margin` = API rẻ nhất − (giá kho + discount) — dư địa còn thoả điều kiện; `maxUnitPrice` = giá kho tối đa
@@ -80,6 +82,8 @@ export type FlightRow = {
     markupPerPax?: number;
     /** SERIES: markup / khách tối đa còn thoả điều kiện = maxUnitPrice − giá gốc. */
     maxMarkupPerPax?: number | null;
+    /** SERIES: markup / khách đề xuất = maxMarkupPerPax làm tròn xuống theo bước (special-fare.json → series.markupStep). */
+    suggestedMarkup?: number | null;
   } | null;
   expected: "CÓ" | "KHÔNG" | "CÓ THỂ";
   /** Giá khách phải trả cả đoàn cho offer (FE / meta so với số này). */
@@ -105,6 +109,8 @@ export type EvaluateInput = {
   sources?: SpecialSource[];
   /** Markup / khách đã cộng vào giá DB của SERIES (special-fare.json → series.markupPerPax). */
   seriesMarkupPerPax?: number;
+  /** Bước làm tròn markup đề xuất (mặc định 10.000). */
+  seriesMarkupStep?: number;
 };
 
 export type EvaluateResult = { rows: FlightRow[]; offers: FoundOffer[]; blocked: string | null };
@@ -219,7 +225,7 @@ export function evaluateSearch(input: EvaluateInput): EvaluateResult {
         : `API không có hạng ${source === "SERIES" ? "Economy" : "nào"} để so`;
       const checks: RowCheck[] = [];
       if (inactive) checks.push(offer ? { status: "FAIL", item: `source không chạy nhưng có ${fareType}`, actual: offer.inventory.flightValue, note: inactive } : { status: "PASS", item: "source không chạy → không có offer (đúng)", note: inactive });
-      else if (!conditionOk) checks.push(offer ? { status: "FAIL", item: `không đủ điều kiện giá nhưng vẫn có ${fareType}`, expected: "không có", actual: money(offer.displayTotal), note: cond } : { status: "PASS", item: `không đủ điều kiện giá → không có ${fareType} (đúng)`, note: cond });
+      else if (!conditionOk) checks.push(offer ? { status: "FAIL", item: `LỖI NGHIỆP VỤ: giá kho + discount ≥ API nhưng vẫn bán ${fareType}`, expected: "không có", actual: money(offer.displayTotal), note: cond } : { status: "PASS", item: `không đủ điều kiện giá → không có ${fareType} (đúng)`, note: cond });
       else if (!offer) checks.push(source === "SKYJOY" ? { status: "WARN", item: "đủ điều kiện giá nhưng không có ISSK", note: `${cond} — SkyJoy live có thể hết chỗ / không có chuyến (test không gọi được SkyJoy)` } : { status: "FAIL", item: "đủ điều kiện giá nhưng không có ISSV (chưa merge)", expected: money(expectedTotal), note: cond });
       else {
         checks.push({ status: "PASS", item: `đủ điều kiện giá → có ${fareType}`, note: cond });
@@ -250,8 +256,14 @@ export function evaluateSearch(input: EvaluateInput): EvaluateResult {
       const off = ruleOffSaleReason(rule, seats, now);
       const checks: RowCheck[] = [];
       const apiTime = occ ? hhmm(occ[0].t.departureTime) : null;
-      if (!occ) checks.push({ status: off || inactive ? "INFO" : "WARN", item: `API không trả chuyến ${rule.flightNumber} ngày ${departureDate}`, note: off ?? inactive ?? "DB có dòng nhưng ARS không có chuyến → không merge" });
-      else if (rule.departureTime && hhmm(rule.departureTime) !== apiTime) checks.push({ status: "WARN", item: `lệch giờ bay: DB ${hhmm(rule.departureTime)} ≠ API ${apiTime} → BE không merge`, expected: `DB ${hhmm(rule.departureTime)}`, actual: `API ${apiTime}` });
+      let mismatch: string | null = null;
+      if (!occ) {
+        checks.push({ status: off || inactive ? "INFO" : "WARN", item: `API không trả chuyến ${rule.flightNumber} ngày ${departureDate}`, note: off ?? inactive ?? "DB có dòng nhưng ARS không có chuyến → không merge" });
+        if (!off && !inactive) mismatch = "API không có chuyến";
+      } else if (rule.departureTime && hhmm(rule.departureTime) !== apiTime) {
+        checks.push({ status: "WARN", item: `lệch giờ bay: DB ${hhmm(rule.departureTime)} ≠ API ${apiTime} → BE không merge`, expected: `DB ${hhmm(rule.departureTime)}`, actual: `API ${apiTime}` });
+        mismatch = `giờ bay DB ${hhmm(rule.departureTime)} ≠ API ${apiTime}`;
+      }
       else if (off || inactive) checks.push({ status: "PASS", item: "dòng không áp dụng → không có offer (đúng)", note: off ?? inactive! });
       else {
         const winner = selectRule(onSale, occ[0].t, seats, now);
@@ -273,7 +285,7 @@ export function evaluateSearch(input: EvaluateInput): EvaluateResult {
             : `API không có hạng ${source === "SERIES" ? "Economy" : "nào"} để so`,
         });
       }
-      rows.push(row({ key, source, rule, offer: stray ?? null, expected: "KHÔNG", dbTime: hhmm(rule.departureTime) || null, apiTime, vendor, reference, conditionOk, checks }));
+      rows.push(row({ key, source, rule, offer: stray ?? null, expected: "KHÔNG", dbTime: hhmm(rule.departureTime) || null, apiTime, vendor, reference, conditionOk, checks, mismatch }));
     }
     if (!apiFlights.size && srcRules.some((r) => !r.flightNumber)) {
       rows.push(row({ key: `*|${departureDate}`, source, rule: srcRules.find((r) => !r.flightNumber) ?? null, offer: null, expected: "KHÔNG", checks: [{ status: "INFO", item: `API không trả chuyến bay thẳng ${system} nào` }] }));
@@ -312,6 +324,7 @@ export function evaluateSearch(input: EvaluateInput): EvaluateResult {
       reference: null,
       conditionOk: null,
       expectedTotal: null,
+      mismatch: null,
       ...r,
       vendor: r.vendor ? { total: r.vendor.total, cabin: r.vendor.cabin } : null,
       spread: spreadOf(r.source, r.rule, r.vendor ?? null),
@@ -341,6 +354,11 @@ export function evaluateSearch(input: EvaluateInput): EvaluateResult {
             baseUnitPrice,
             markupPerPax,
             maxMarkupPerPax: maxUnitPrice !== null && baseUnitPrice !== null ? maxUnitPrice - baseUnitPrice : null,
+            suggestedMarkup: (() => {
+              const max = maxUnitPrice !== null && baseUnitPrice !== null ? maxUnitPrice - baseUnitPrice : null;
+              const step = Math.max(1, input.seriesMarkupStep ?? 10_000);
+              return max === null || max <= 0 ? null : Math.max(0, Math.floor(max / step) * step);
+            })(),
           };
         })();
   }

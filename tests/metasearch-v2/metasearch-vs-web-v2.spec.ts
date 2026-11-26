@@ -9,7 +9,8 @@ import { WebSearchClient, WebSystems, loginWebApi } from "../helpers/webSearchCl
 import { MetasearchToolPage } from "../pages/metasearch/MetasearchToolPage";
 import { labelTab, launchReviewBrowser } from "../helpers/reviewBrowser";
 import { CompareResult, DetailRow, FareItem, compareMetaAgainstWeb, markNearDeparture } from "../helpers/metasearchCompareV2";
-import { FeCheckResult, feVerdict, runFeCheck, writeFeReport } from "../helpers/metasearchFeCheck";
+import { FE_BLOCK_STYLE, FeCheckResult, feEntryHtml, feVerdict, runFeCheck, writeFeReport } from "../helpers/metasearchFeCheck";
+import { FeRtResult, feRtVerdict, runFeRoundTrip } from "../helpers/metasearchFeRoundTrip";
 import {
   AIRPORT_CATALOG,
   AIRPORTS_FILE,
@@ -782,10 +783,17 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
 
         // --fe: danh sách web (FE) ↔ API (response chính trang nhận) ↔ meta — chỉ 1 chiều.
         let fe: FeCheckResult | undefined;
+        let feRt: FeRtResult | undefined;
         if (FE_CHECK) {
           const feEntry = { id: c.id, route, dates, pax };
-          if (c.itinerary) feEntries.push({ ...feEntry, skipped: "khứ hồi — FE chỉ kiểm 1 chiều" });
-          else if (webRes.timedOut || !metaOk) feEntries.push({ ...feEntry, skipped: "web hoặc meta lỗi" });
+          if (webRes.timedOut || !metaOk) feEntries.push({ ...feEntry, skipped: "web hoặc meta lỗi" });
+          else if (c.itinerary) {
+            // Khứ hồi: combo (Galileo, VN/9G 2 chiều 1 fare) + 2 chặng lẻ (chọn đi → về), kỳ vọng từ kết quả meta ↔ API.
+            test.setTimeout(testInfo.timeout + 8 * 60_000);
+            feRt = await runFeRoundTrip(page, { webUrl, from: c.from, to: c.to, adults: c.adults, children: c.children, infants: c.infants, rows: result.rows, dir: path.join(runDir, "fe", c.id) });
+            feEntries.push({ ...feEntry, rt: feRt });
+            console.log(`    ${feRtVerdict(feRt)}`);
+          }
           else {
             test.setTimeout(testInfo.timeout + 6 * 60_000);
             fe = await runFeCheck(page, { webUrl, from: c.from, to: c.to, adults: c.adults, children: c.children, infants: c.infants, metaItems, dir: path.join(runDir, "fe", c.id) });
@@ -794,7 +802,12 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
           }
           writeFeReport(path.join(runDir, "fe-report.html"), feEntries, startedAt);
         }
-        const feNote = fe ? feVerdict(fe) : "";
+        const feNote = fe ? feVerdict(fe) : feRt ? feRtVerdict(feRt) : "";
+        // Nhúng phần giao diện web (bảng + ảnh card / trang) ngay trong report.html của điều kiện.
+        const lastFe = FE_CHECK ? feEntries[feEntries.length - 1] : undefined;
+        const feHtml = lastFe
+          ? `${FE_BLOCK_STYLE}<div class="fe-block"><h3>Giao diện web (FE) ↔ API ↔ Meta <small class="muted">— <a href="fe-report.html#${c.id}" target="_blank">mở riêng fe-report.html</a></small></h3>${feEntryHtml(lastFe, runDir, true)}</div>`
+          : undefined;
 
         // 1 bên không lấy được dữ liệu thì không được kết luận KHỚP (0 = 0 chỉ là do thiếu dữ liệu).
         const comparison = webRes.timedOut || !metaOk
@@ -878,6 +891,7 @@ test.describe("V2 — So sánh kết quả search: metasearch đối tác vs tra
           metaSnapshotHref, metaToolHref, verdict, result, searchedAt: searchedAt.toLocaleString("vi-VN"),
           webMs: webRes.ms, metaMs: metaRes.ms, webSystemMs, firstRun, diffJson, booking,
           rerunCommand: rerunCommand(c),
+          feHtml,
         });
         // Chỉ ghi lịch sử khi so được cả 2 bên — điều kiện lỗi/timeout để lần sau chạy lại.
         if (!webRes.timedOut && metaOk) {

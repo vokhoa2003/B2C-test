@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { loginWebApi } from "../helpers/webSearchClient";
 import { MetasearchClient } from "../helpers/metasearchClient";
-import { SPECIAL_SOURCES, SpecialInventoryAdmin, SpecialRule, SpecialSource } from "../helpers/specialInventoryAdmin";
+import { FARE_TYPE_BY_SOURCE, SPECIAL_SOURCES, SpecialInventoryAdmin, SpecialRule, SpecialSource } from "../helpers/specialInventoryAdmin";
 import { openResultAndCapture, saveResponses } from "../fe-flight/lib/searchCapture";
 import { readCards, loadAllCards, CARD_SELECTOR } from "../fe-flight/lib/resultReader";
 import { FlightFareDrawer } from "../pages/flight/FlightFareDrawer";
@@ -122,7 +122,7 @@ test("Special fare — API ↔ DB, Meta, FE", async ({ page, request }) => {
     await test.step(c.id, async () => {
       const caseDir = path.join(RUN_DIR, c.id.replace(/[^\w-]+/g, "_"));
       fs.mkdirSync(caseDir, { recursive: true });
-      const evalInput = { rules: rules as SpecialRule[], config: dbConfig, pax: c.pax, system: c.airline, origin: c.origin, destination: c.destination, departureDate: c.departureDate, itinerary: c.itinerary, sources: SOURCES, seriesMarkupPerPax: CFG.series.markupPerPax };
+      const evalInput = { rules: rules as SpecialRule[], config: dbConfig, pax: c.pax, system: c.airline, origin: c.origin, destination: c.destination, departureDate: c.departureDate, itinerary: c.itinerary, sources: SOURCES, seriesMarkupPerPax: CFG.series.markupPerPax, seriesMarkupStep: CFG.series.markupStep };
       const result: CaseResult = { case: c, api: { status: 0, ms: 0, fareDataCount: 0, rows: [] }, meta: { rows: [] }, fe: { offers: [] } };
       results.push(result);
 
@@ -153,13 +153,13 @@ test("Special fare — API ↔ DB, Meta, FE", async ({ page, request }) => {
       console.log(`${c.id}: API ${fareData.length} fareData · ${be.offers.length} offer đặc biệt · ${be.rows.length} chuyến: FAIL ${n("FAIL")} WARN ${n("WARN")} (${result.api.ms} ms)`);
       const vnd = (v: number | null) => (v === null ? "—" : Math.round(v).toLocaleString("vi-VN"));
       for (const r of be.rows.filter((r) => r.status === "FAIL" || r.status === "WARN"))
-        console.log(`   ${r.status} ${r.fareType} ${r.flightNumber}: ${r.note}${r.vendor ? ` · API rẻ nhất ${vnd(r.vendor.total)} (${r.vendor.cabin}) vs kho+discount ${vnd(r.reference)}` : ""}${r.spread?.gap != null ? ` · API − giá bán ${vnd(r.spread.gap)}` : ""}${r.spread?.baseUnitPrice != null ? ` · giá gốc ${vnd(r.spread.baseUnitPrice)}/khách + markup ${vnd(r.spread.markupPerPax ?? 0)} · markup tối đa còn thoả ${vnd(r.spread.maxMarkupPerPax ?? null)}/khách` : ""}`);
+        console.log(`   ${r.mismatch ? "LỆCH TT" : r.status} ${r.fareType} ${r.flightNumber}: ${r.note}${r.vendor ? ` · API rẻ nhất ${vnd(r.vendor.total)} (${r.vendor.cabin}) vs kho+discount ${vnd(r.reference)}` : ""}${r.spread?.gap != null ? ` · API − giá bán ${vnd(r.spread.gap)}` : ""}${r.spread?.suggestedMarkup !== undefined && r.spread?.baseUnitPrice != null ? ` · đề xuất markup ${r.spread.suggestedMarkup == null ? "không có (giá gốc + discount ≥ API)" : vnd(r.spread.suggestedMarkup) + "/khách"}` : ""}${r.spread?.baseUnitPrice != null ? ` · giá gốc ${vnd(r.spread.baseUnitPrice)}/khách + markup ${vnd(r.spread.markupPerPax ?? 0)} · markup tối đa còn thoả ${vnd(r.spread.maxMarkupPerPax ?? null)}/khách` : ""}`);
       // Khoảng lệch giá của mọi chuyến có giá API (SKYJOY: dư địa + giá kho tối đa; SERIES: API − giá bán).
       for (const r of be.rows.filter((r) => r.spread && r.status !== "FAIL" && r.status !== "WARN"))
         console.log(
           r.fareType === "ISSK"
             ? `   · ISSK ${r.flightNumber}: API ${vnd(r.vendor!.total)} − kho+disc ${vnd(r.reference)} = ${(r.spread!.margin ?? 0) > 0 ? `dư ${vnd(r.spread!.margin)} → giá kho còn nâng được tới ${vnd(r.spread!.maxUnitPrice)}/khách` : `thiếu ${vnd(-(r.spread!.margin ?? 0))} → cần hạ giá kho ≤ ${vnd(r.spread!.maxUnitPrice)}/khách`} · bán thực ${vnd(r.spread!.sellingTotal)}${r.offer ? "" : " (không có ISSK)"}`
-            : `   · ${r.fareType} ${r.flightNumber}: API ${vnd(r.vendor!.total)} − giá bán ${vnd(r.spread!.sellingTotal)} = ${vnd(r.spread!.gap)} · giá gốc ${vnd(r.spread!.baseUnitPrice ?? null)}/khách + markup ${vnd(r.spread!.markupPerPax ?? 0)} · markup tối đa còn thoả ${vnd(r.spread!.maxMarkupPerPax ?? null)}/khách`
+            : `   · ${r.fareType} ${r.flightNumber}: API ${vnd(r.vendor!.total)} − giá bán ${vnd(r.spread!.sellingTotal)} = ${vnd(r.spread!.gap)} · giá gốc ${vnd(r.spread!.baseUnitPrice ?? null)}/khách + markup ${vnd(r.spread!.markupPerPax ?? 0)} · markup tối đa còn thoả ${vnd(r.spread!.maxMarkupPerPax ?? null)}/khách · đề xuất markup ${r.spread!.suggestedMarkup == null ? "không có" : vnd(r.spread!.suggestedMarkup) + "/khách"}`
         );
 
       // 2. Meta ↔ API (cùng điều kiện, client meta).
@@ -167,7 +167,14 @@ test("Special fare — API ↔ DB, Meta, FE", async ({ page, request }) => {
       else if (result.api.error) result.meta.skipped = "API TE lỗi";
       else if (c.itinerary === 1) result.meta.skipped = "khứ hồi — đã kiểm ở API (không có offer đặc biệt)";
       else {
-        const m = await meta.search(searchBody(c, false) as any, CFG.searchTimeoutMs).catch((e: Error) => e);
+        const metaSearch = () => meta.search(searchBody(c, false) as any, CFG.searchTimeoutMs).catch((e: Error) => e);
+        let m = await metaSearch();
+        // Meta hay trả 5xx thoáng qua (502/504) → thử lại 1 lần sau 3 giây, như bước API.
+        if (m instanceof Error || m.status >= 500) {
+          console.log(`   meta ${m instanceof Error ? m.message.split(/\r?\n/)[0] : `HTTP ${m.status}`} → thử lại`);
+          await new Promise((r) => setTimeout(r, 3000));
+          m = await metaSearch();
+        }
         if (m instanceof Error) result.meta.error = m.message.split("\n")[0];
         else {
           result.meta.status = m.status;
@@ -176,7 +183,7 @@ test("Special fare — API ↔ DB, Meta, FE", async ({ page, request }) => {
           if (m.status < 200 || m.status >= 300) result.meta.error = `HTTP ${m.status}: ${m.data?.message ?? m.data?.errorCode ?? "lỗi metasearch"}`;
           else {
             const inactive = Object.fromEntries(SPECIAL_SOURCES.map((s) => [s, sourceInactiveReason(dbConfig, s, metaClientId, new Date())]));
-            result.meta.rows = compareMeta(be.rows, m.data.fareData ?? [], c.airline, inactive);
+            result.meta.rows = compareMeta(be.rows, m.data.fareData ?? [], c.airline, inactive, SOURCES.map((s) => FARE_TYPE_BY_SOURCE[s]));
             const bad = result.meta.rows.filter((r) => r.status === "FAIL" || r.status === "WARN");
             console.log(`   meta: ${(m.data.fareData ?? []).length} item · ${result.meta.rows.length} chuyến đặc biệt${bad.length ? ` · ${bad.map((b) => `${b.status} ${b.flightNumber}: ${b.note}`).join(" | ")}` : " · khớp"}`);
           }
