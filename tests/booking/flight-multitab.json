@@ -1,0 +1,34 @@
+{
+  "_doc": "Nhiều tab / 1 trình duyệt (chung localStorage). Mỗi tab 1 kịch bản: base = tab gốc, same = giống 100% tab gốc (cùng chuyến, khách, dịch vụ), otherDate = khác ngày, otherAirline = khác hãng, otherCabin = hạng vé cao nhất. tabs > số kịch bản thì quay vòng. pay.count = số order ngẫu nhiên được thanh toán, pay.alwaysTabs = tab luôn thanh toán (VD [2]). tamper = cố ý sửa giá vé trong localStorage (mặc định tắt). crossReload = số tab bị F5 sau khi tab khác đã ghi đè localStorage.",
+  "tabs": 5,
+  "scenarios": ["base", "same", "otherDate", "otherAirline", "otherCabin"],
+  "otherDateShift": [1, 3],
+  "pay": { "count": 0, "alwaysTabs": [] },
+  "tamper": { "enabled": false, "count": 1, "ticketDiscountVnd": 500000 },
+  "crossReload": { "count": 1 },
+  "maxSoldOutRetries": 3,
+  "routes": [
+    { "code": "SGN", "searchText": "Tân Sơn Nhất", "isDomestic": true },
+    { "code": "HAN", "searchText": "Nội Bài", "isDomestic": true },
+    { "code": "DAD", "searchText": "Đà Nẵng", "isDomestic": true }
+  ],
+  "route": null,
+  "tripType": "oneway",
+  "domesticMinDays": 20,
+  "internationalMinDays": 40,
+  "paxCounts": { "adults": 2, "children": 1, "infants": 0 },
+  "maxRandomAdults": 2,
+  "services": { "baggage": "random", "seat": "random", "checkin": false },
+  "passengerNames": [
+    "NGUYEN VAN HUNG", "TRAN MINH QUAN", "LE HOANG NAM", "PHAM DUC THANH", "HOANG QUOC BAO", "VU TUAN ANH",
+    "DANG MINH KHOA", "BUI GIA HUY", "DO THANH LONG", "NGO QUANG VINH", "HUYNH NHAT MINH", "PHAN VAN TAI"
+  ],
+  "abroadPassengerNames": [
+    "SMITH JOHN MICHAEL", "JOHNSON DAVID JAMES", "WILLIAMS ROBERT ALAN", "BROWN CHRISTOPHER LEE", "MILLER DANIEL THOMAS",
+    "WILSON ANDREW PAUL", "TANAKA HIROSHI", "SATO KENJI", "KIM MINJUN", "PARK JIHOON"
+  ],
+  "foreignNationalities": ["United States", "Japan", "South Korea", "Australia"],
+  "contact": { "fullName": "VO PHAM DANG KHOA", "phone": "935912495", "emails": ["vophamdangkhoa.010103@gmail.com"] },
+  "onePayTestCard": { "number": "9704360000000000002", "issueDateDigits": "0113", "cardHolderName": "NGUYEN VAN A" },
+  "onePayTestOtp": "123456"
+}

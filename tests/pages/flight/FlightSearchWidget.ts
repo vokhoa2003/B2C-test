@@ -76,8 +76,27 @@ export class FlightSearchWidget {
   /** Chọn ngày đi trong date picker (tự mở sau khi chọn điểm đến). */
   async selectDepartureDay(targetDate: Date) {
     const cell = this.dateCell(targetDate);
-    await cell.waitFor({ state: "visible", timeout: 20_000 });
+    await this.showMonthOf(cell);
     await cell.click();
+  }
+
+  /**
+   * Lịch chỉ hiện 2 tháng; ngày ở tháng sau (VD ngày về 02/01 khi đang xem 11–12) → bấm nút "tháng sau" (nút icon
+   * thứ 2 của lịch, `button.te-btn-text` — verify DOM dev 11/2026) tới khi ô ngày hiện ra, tối đa 12 lần.
+   */
+  private async showMonthOf(cell: Locator) {
+    await this.page.locator(".te-date-picker__cell").first().waitFor({ state: "visible", timeout: 20_000 });
+    for (let i = 0; i < 12 && !(await cell.isVisible().catch(() => false)); i++) {
+      const next = this.page
+        .locator(".te-date-picker__cell")
+        .first()
+        .locator("xpath=ancestor::*[count(.//button[contains(@class,'te-btn-text')])>=2][1]")
+        .locator("button.te-btn-text")
+        .last();
+      await next.click();
+      await this.page.waitForTimeout(300);
+    }
+    await cell.waitFor({ state: "visible", timeout: 5_000 });
   }
 
   /** Bật khứ hồi — PHẢI gọi trước khi chọn ngày (chuyển date picker sang range mode). */
@@ -91,7 +110,7 @@ export class FlightSearchWidget {
    */
   async selectReturnDay(targetDate: Date) {
     const cell = this.dateCell(targetDate);
-    await cell.waitFor({ state: "visible", timeout: 20_000 });
+    await this.showMonthOf(cell);
     await cell.click();
   }
 

@@ -34,7 +34,16 @@
     "special-fare:vj:api": "node scripts/special-fare.js --airline VJ --flight-type DOMESTIC --no-fe",
     "special-fare:reports": "node scripts/special-fare-reports.js",
     "special-fare:open": "node scripts/special-fare-reports.js latest",
-    "special-fare:clear": "node scripts/special-fare-reports.js --clear-history"
+    "special-fare:clear": "node scripts/special-fare-reports.js --clear-history",
+    "booking:order": "node scripts/booking-reconcile.js order",
+    "booking:paid": "node scripts/booking-reconcile.js paid",
+    "booking:reports": "node scripts/booking-reconcile.js reports",
+    "booking:passport": "node scripts/booking-reconcile.js passport",
+    "booking:multitab": "node scripts/booking-reconcile.js multitab",
+    "booking:order:reports": "node scripts/booking-reconcile.js reports order",
+    "booking:paid:reports": "node scripts/booking-reconcile.js reports paid",
+    "booking:passport:reports": "node scripts/booking-reconcile.js reports passport",
+    "booking:multitab:reports": "node scripts/booking-reconcile.js reports multitab"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

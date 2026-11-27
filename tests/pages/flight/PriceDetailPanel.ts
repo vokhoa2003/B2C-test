@@ -8,6 +8,8 @@ export type PriceBreakdown = {
   baggageFee: number | null;
   seatFee: number | null;
   checkinFee: number | null;
+  /** "Dịch vụ mua kèm (Add-on)" — Fast Track, phòng chờ, đưa đón, bảo hiểm… (ẩn khi không mua). */
+  addonFee: number | null;
   /** "Phí tiện ích" — phí cổng thanh toán, chỉ có giá trị SAU khi đã chọn 1
    * phương thức thanh toán trên trang checkout (ẩn/0 nếu chưa chọn gì). */
   paymentGatewayFee: number | null;
@@ -78,6 +80,7 @@ export class PriceDetailPanel {
       baggageFee,
       seatFee,
       checkinFee,
+      addonFee,
       paymentGatewayFee,
       discount,
     ] = await Promise.all([
@@ -88,6 +91,7 @@ export class PriceDetailPanel {
       this.sumRowsByLabel(/^Hành lý ký gửi/),
       this.sumRowsByLabel(/^Chỗ ngồi/),
       this.sumRowsByLabel(/^Check-in Online/),
+      this.sumRowsByLabel(/^Dịch vụ mua kèm/),
       this.sumRowsByLabel(/^Phí tiện ích/),
       this.sumRowsByLabel(/^Giảm giá/),
     ]);
@@ -104,6 +108,7 @@ export class PriceDetailPanel {
       baggageFee,
       seatFee,
       checkinFee,
+      addonFee,
       paymentGatewayFee,
       discount,
       total,

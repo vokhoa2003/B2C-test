@@ -32,6 +32,8 @@ export default defineConfig({
     locale: "vi-VN",
     actionTimeout: 20_000,
     navigationTimeout: 45_000,
+    // PW_SLOW_MO (ms): chạy chậm từng thao tác để theo dõi bằng mắt (cờ --slow của yarn booking:*). Mặc định 0.
+    ...(process.env.PW_SLOW_MO ? { launchOptions: { slowMo: Number(process.env.PW_SLOW_MO) } } : {}),
   },
 
   projects: [

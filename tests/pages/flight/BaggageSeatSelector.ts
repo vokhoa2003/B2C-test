@@ -1,4 +1,9 @@
 import { Page } from "@playwright/test";
+import type { PlanEntry } from "../../helpers/servicePlan";
+
+/** Kết quả chọn theo kế hoạch: kèm khách + chặng của ô đã chọn. */
+export type PlannedBaggageResult = PlanEntry & { selected: boolean; baggageInfo: string };
+export type PlannedSeatResult = PlanEntry & { selected: boolean; seatNumber: string };
 
 /** Nhãn ghi vào report khi chuyến không hỗ trợ addon (phân biệt rõ với lỗi
  * đọc selector — verify thật qua screenshot: chuyến không hỗ trợ hiện thẳng
@@ -236,6 +241,130 @@ export class BaggageSeatSelector {
    * CÓ THỂ không hiện trên booking (hidden khi `!canCheckinOnline || is24H`)
    * — trả `false` nếu không tìm thấy, không coi là lỗi.
    */
+  /**
+   * Chọn hành lý THEO KẾ HOẠCH khách × chặng (tests/helpers/servicePlan.ts). FE uat (OtherInformation.tsx): mỗi khách
+   * được mua (không em bé) × mỗi chặng có 1 khối riêng — trong khối có tag `.passenger__form--baggage-way`
+   * ("Chiều đi" / "Chiều về") và tên khách; ô mua là `.passenger__form--baggage-purchase-box`. Ghép ô ↔ kế hoạch bằng
+   * TÊN KHÁCH + CHIỀU (không phụ thuộc thứ tự). Mỗi ô trong kế hoạch: chọn gói rẻ nhất (thẻ đầu tiên).
+   */
+  async selectBaggageByPlan(plan: PlanEntry[], timeout = 15_000): Promise<PlannedBaggageResult[]> {
+    if (!plan.length) return [];
+    await this.page.getByText("Hành lý").first().scrollIntoViewIfNeeded().catch(() => {});
+    const boxes = this.page.locator(".passenger__form--baggage-purchase-box");
+    const appeared = await boxes.first().waitFor({ state: "visible", timeout }).then(() => true, () => false);
+    if (!appeared) return plan.map((e) => ({ ...e, selected: false, baggageInfo: NOT_SUPPORTED_LABEL }));
+
+    const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ");
+    const done = new Map<PlanEntry, PlannedBaggageResult>();
+    const count = await boxes.count();
+    for (let b = 0; b < count; b++) {
+      const box = boxes.nth(b);
+      const wrap = box.locator("xpath=ancestor::div[.//*[contains(@class,'passenger__form--baggage-way')]][1]");
+      const way = (await wrap.locator(".passenger__form--baggage-way").first().textContent().catch(() => "")) ?? "";
+      const leg = /về/i.test(way) ? 1 : 0;
+      const text = norm((await wrap.innerText().catch(() => "")) ?? "");
+      const entry = plan.find((e) => e.leg === leg && !done.has(e) && text.includes(norm(e.name)));
+      if (!entry) continue;
+      const card = box.locator(".passenger__form--baggage-purchase-card").first();
+      if (!(await card.isVisible().catch(() => false))) {
+        done.set(entry, { ...entry, selected: false, baggageInfo: NOT_SUPPORTED_LABEL });
+        continue;
+      }
+      const label = ((await card.locator(".passenger__form--baggage-purchase-card-title").textContent().catch(() => "")) ?? "").trim();
+      await card.scrollIntoViewIfNeeded().catch(() => {});
+      await card.click();
+      done.set(entry, { ...entry, selected: true, baggageInfo: label || NOT_SUPPORTED_LABEL });
+    }
+    return plan.map((e) => done.get(e) ?? { ...e, selected: false, baggageInfo: "không thấy ô hành lý của khách / chiều này" });
+  }
+
+  /**
+   * Chọn ghế THEO KẾ HOẠCH khách × chặng: mở modal "Chọn trước chỗ ngồi" 1 lần, mỗi chặng có khách trong kế hoạch thì
+   * chuyển sang chặng đó ("Chiều đi" / "Chiều về"), chọn khách ở sidebar (theo tên; không thấy thì theo thứ tự — em
+   * bé không có trong sidebar và luôn đứng cuối nên thứ tự khách = paxIndex), chọn ô ghế trống đầu tiên, cuối cùng
+   * bấm "Áp dụng" 1 lần.
+   */
+  async selectSeatsByPlan(plan: PlanEntry[], legCount: 1 | 2, timeout = 10_000): Promise<PlannedSeatResult[]> {
+    if (!plan.length) return [];
+    const trigger = this.page.getByText("Chọn trước chỗ ngồi").first();
+    if (!(await trigger.isVisible({ timeout }).catch(() => false))) return plan.map((e) => ({ ...e, selected: false, seatNumber: NOT_SUPPORTED_LABEL }));
+    await trigger.click();
+    await this.page.getByText("Chọn chỗ ngồi").first().waitFor({ state: "visible", timeout: 15_000 });
+
+    // MỌI thao tác giới hạn TRONG popup chọn ghế: chữ "Chiều đi" / "Chiều về" còn có ở khung chi tiết chuyến bay ngoài
+    // popup — bấm nhầm ra ngoài làm popup đóng, không bấm được "Áp dụng" → không giữ ghế nào (đã gặp thật).
+    const modal = this.page.locator(".te-modal-content, [role=dialog]").filter({ has: this.page.locator('[class*="mapArea"]') }).last();
+    await modal.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+    const seatCells = modal.locator('[class*="mapArea"] div[role="button"]');
+    const cards = modal.locator('[class*="passengerCard"]');
+    const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ");
+    const results = new Map<PlanEntry, PlannedSeatResult>();
+
+    for (let leg = 0; leg < legCount; leg++) {
+      const entries = plan.filter((e) => e.leg === leg);
+      if (!entries.length) continue;
+      if (legCount > 1) {
+        const tab = modal.getByText(leg === 0 ? "Chiều đi" : "Chiều về", { exact: false }).first();
+        if (await tab.isVisible().catch(() => false)) {
+          await tab.evaluate((el) => (el as HTMLElement).click());
+          await this.page.waitForTimeout(800);
+        }
+      }
+      // Đổi chiều thì bản đồ ghế tải lại (skeleton) → đợi lâu hơn.
+      const mapOk = await seatCells.first().waitFor({ state: "visible", timeout: 20_000 }).then(() => true, () => false);
+      // Ô ghế vừa chọn KHÔNG phải lúc nào cũng bị khoá ngay (đã gặp: chiều về 2 khách cùng nhận "21H") → tự loại ghế
+      // đã chọn trong chiều này.
+      const takenThisLeg = new Set<string>();
+      const seatNo = async (cell: ReturnType<typeof seatCells.nth>) => {
+        const col = ((await cell.locator("span").first().textContent().catch(() => "")) ?? "").trim();
+        const row = ((await cell.locator("xpath=ancestor::div[contains(@class,'te-row-center')][1]").locator('[class*="rowNum"]').first().textContent().catch(() => "")) ?? "").trim();
+        return row && col ? `${row}${col}` : "";
+      };
+      for (const e of entries) {
+        if (!mapOk) {
+          results.set(e, { ...e, selected: false, seatNumber: NOT_SUPPORTED_LABEL });
+          continue;
+        }
+        const byName = cards.filter({ hasText: new RegExp(norm(e.name).split(" ").join("\\s+"), "i") });
+        const card = (await byName.count()) === 1 ? byName.first() : cards.nth(e.paxIndex);
+        if (await card.isVisible().catch(() => false)) {
+          await card.click();
+          await this.page.waitForTimeout(250);
+        }
+        // Ô trống đầu tiên chưa được chọn trong chiều này (tối đa 60 ô đầu).
+        let cell: ReturnType<typeof seatCells.nth> | null = null;
+        let number = "";
+        const total = Math.min(await seatCells.count(), 60);
+        for (let k = 0; k < total; k++) {
+          const c = seatCells.nth(k);
+          const n = await seatNo(c);
+          if (n && !takenThisLeg.has(n)) {
+            cell = c;
+            number = n;
+            break;
+          }
+        }
+        if (!cell) {
+          results.set(e, { ...e, selected: false, seatNumber: "hết ghế trống" });
+          continue;
+        }
+        await cell.click();
+        await this.page.waitForTimeout(400);
+        takenThisLeg.add(number);
+        results.set(e, { ...e, selected: true, seatNumber: number });
+      }
+    }
+    // Bấm "Áp dụng" của chính popup; popup không còn (đóng nhầm) → mọi ghế coi như chưa giữ.
+    const apply = modal.getByRole("button", { name: "Áp dụng" });
+    if (await apply.isVisible().catch(() => false)) {
+      await apply.click();
+      await modal.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
+    } else {
+      for (const [k, v] of results) if (v.selected) results.set(k, { ...v, selected: false, seatNumber: `${v.seatNumber} (popup đã đóng, chưa áp dụng)` });
+    }
+    return plan.map((e) => results.get(e) ?? { ...e, selected: false, seatNumber: NOT_SUPPORTED_LABEL });
+  }
+
   async selectCheckinOnline(timeout = 10_000): Promise<boolean> {
     const row = this.page.locator(".passenger__form--addon-list-item", {
       hasText: "Check-in Online",

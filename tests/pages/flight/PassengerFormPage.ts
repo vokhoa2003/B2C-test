@@ -44,13 +44,13 @@ export class PassengerFormPage {
       name: "Tiếp tục đến bước thanh toán",
     });
     this.confirmBookButton = page.getByRole("button", { name: "Đặt vé" });
-    this.seatUnavailableDialog = page.getByText(
-      "Hiện chỗ ngồi đang chọn không còn khả dụng"
-    );
+    // `.first()`: chữ có thể lặp trong cùng popup (tiêu đề + nội dung) → locator khớp nhiều phần tử, waitFor() ném lỗi
+    // strict mode (đã gặp thật: popup đổi giá có "Chuyến bay đã thay đổi giá" ở tiêu đề và "… đã thay đổi giá, giá mới là").
+    this.seatUnavailableDialog = page.getByText("Hiện chỗ ngồi đang chọn không còn khả dụng").first();
     this.backToResultsButton = page.getByRole("button", {
       name: "Quay lại danh sách chuyến bay",
     });
-    this.priceChangedModal = page.getByText("Chuyến bay đã thay đổi giá");
+    this.priceChangedModal = page.getByText("Chuyến bay đã thay đổi giá", { exact: true }).first();
     this.acceptNewPriceButton = page.getByRole("button", {
       name: "Tiếp tục",
       exact: true,
@@ -152,10 +152,11 @@ export class PassengerFormPage {
     );
     if ((await docCodeInput.count()) && passenger.documentNumber) {
       await docCodeInput.fill(passenger.documentNumber);
-      if (passenger.documentExpiry) {
-        const expiryInput = this.page.locator(
-          `input[name="passengers.${index}.documentInfo.0.documentExpiry"]`
-        );
+      const expiryInput = this.page.locator(
+        `input[name="passengers.${index}.documentInfo.0.documentExpiry"]`
+      );
+      // Ô hạn giấy tờ không phải lúc nào cũng có (FE 11/2026: CCCD nội địa không còn ô hạn) → chỉ điền khi có.
+      if (passenger.documentExpiry && (await expiryInput.count())) {
         await this.typeIntoDatePart(
           expiryInput,
           `${passenger.documentExpiry.day}${passenger.documentExpiry.month}${passenger.documentExpiry.year}`
@@ -221,6 +222,65 @@ export class PassengerFormPage {
     }
 
     return outcome;
+  }
+
+  /**
+   * Như submitBooking() nhưng phân biệt rõ kết quả (dùng cho đối soát + kịch bản nhập sai):
+   *   - "blocked"  : form chặn — có lỗi validate dưới ô nhập (VD "Ngày hết hạn tối thiểu là …", "Số tuổi không hợp lệ!"),
+   *                  popup xác nhận "Đặt vé" không mở;
+   *   - "rejected" : đã bấm "Đặt vé" nhưng BE / hãng từ chối (toast / thông báo lỗi, không tạo đơn);
+   *   - "sold_out" : hãng báo hết chỗ;  "ok": tạo đơn (URL /checkout?orderCode=…);  "timeout": không rõ.
+   * `messages`: nội dung lỗi đọc được trên trang.
+   */
+  async submitBookingDetailed(): Promise<{ outcome: "ok" | "blocked" | "rejected" | "sold_out" | "timeout"; messages: string[] }> {
+    const fieldErrors = this.page.locator(".te-form-item-explain-error");
+    const readErrors = async () => [...new Set((await fieldErrors.allTextContents().catch(() => [])).map((t) => t.trim()).filter(Boolean))];
+    await this.continueToPaymentButton.click();
+    // Bấm "Tiếp tục" có thể ra: popup xác nhận "Đặt vé", lỗi form, hoặc popup "Chuyến bay đã thay đổi giá" (verify lại
+    // giá ngay bước này) → chấp nhận giá mới rồi đợi tiếp (tối đa 3 lần).
+    let first: "confirm" | "errors" | "price_changed" | "none" = "none";
+    for (let i = 0; i < 3; i++) {
+      first = await Promise.race([
+        this.confirmBookButton.waitFor({ state: "visible", timeout: 30_000 }).then(() => "confirm" as const),
+        fieldErrors.first().waitFor({ state: "visible", timeout: 30_000 }).then(() => "errors" as const),
+        this.priceChangedModal.waitFor({ state: "visible", timeout: 30_000 }).then(() => "price_changed" as const),
+      ]).catch(() => "none" as const);
+      if (first !== "price_changed") break;
+      await this.acceptNewPriceButton.click();
+      await this.priceChangedModal.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
+      if (!(await this.confirmBookButton.isVisible().catch(() => false))) await this.continueToPaymentButton.click().catch(() => {});
+    }
+    if (first !== "confirm") {
+      const messages = await readErrors();
+      if (messages.length) return { outcome: "blocked", messages };
+      if (!(await this.confirmBookButton.isVisible().catch(() => false))) {
+        // Ghi lại popup / nút đang hiện để biết trang đang kẹt ở đâu.
+        const modals = (await this.page.locator(".te-modal-content:visible, [role=dialog]:visible").allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, " ").trim().slice(0, 160));
+        return { outcome: "timeout", messages: ["popup xác nhận không mở, không thấy lỗi form", ...modals] };
+      }
+    }
+    await this.confirmBookButton.click();
+    // Lỗi BE / hãng hiện dạng toast / thông báo (FE: bookingError.ts → "Hộ chiếu đã hết hạn…", …).
+    // Chỉ toast lỗi / cảnh báo thật (react-toastify, antd message / notification) — KHÔNG dùng [role=alert]: popup xác
+    // nhận có dòng lưu ý dạng alert ("Hãng hàng không này có thể không cho phép sửa tên") không phải lỗi.
+    const toast = this.page.locator(".Toastify__toast--error, .Toastify__toast--warning, .te-message-error, .te-notification-notice-error");
+    for (;;) {
+      const outcome = await Promise.race([
+        this.page.waitForURL(/\/checkout\?orderCode=/, { timeout: 60_000 }).then(() => "ok" as const),
+        this.seatUnavailableDialog.waitFor({ state: "visible", timeout: 60_000 }).then(() => "sold_out" as const),
+        this.priceChangedModal.waitFor({ state: "visible", timeout: 60_000 }).then(() => "price_changed" as const),
+        toast.first().waitFor({ state: "visible", timeout: 60_000 }).then(() => "rejected" as const),
+      ]).catch(() => "timeout" as const);
+      if (outcome === "price_changed") {
+        await this.acceptNewPriceButton.click();
+        await this.confirmBookButton.click();
+        continue;
+      }
+      if (outcome === "rejected") return { outcome, messages: [...new Set((await toast.allTextContents()).map((t) => t.trim()).filter(Boolean))] };
+      if (outcome === "sold_out") return { outcome, messages: [((await this.seatUnavailableDialog.textContent().catch(() => "")) ?? "").trim()] };
+      if (outcome === "timeout") return { outcome, messages: await readErrors() };
+      return { outcome, messages: [] };
+    }
   }
 
   /** Mã đơn hàng lấy từ URL sau khi submitBooking() trả về "ok". */

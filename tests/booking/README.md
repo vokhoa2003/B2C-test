@@ -21,6 +21,67 @@ Thư mục này gồm **2 phần**:
 | `flight-advanced-order.spec.ts` | Phần II Giai đoạn 2 (bản đầy đủ): search → chọn vé (random hạng ghế/hạng vé) → điền hành khách → chọn hành lý/chỗ ngồi → **tạo order thật** → luân phiên 5 cổng thanh toán đọc phí → dừng (không bấm "Thanh toán"). 3 order/lần chạy, mỗi order 1 hãng bay khác nhau. | Có (không thanh toán) |
 | `flight-advanced-order-no-order-report.spec.ts` | Giống hệt trên nhưng **KHÔNG tạo order thật** — dừng ngay sau khi chọn hành lý/chỗ ngồi, đọc giá tại chỗ (panel giá cũng hiện sẵn trên trang điền hành khách, không cần tạo order mới đọc được). Dùng khi chỉ cần khảo sát giá hành lý/ghế trên diện rộng mà không muốn tốn quá nhiều order thật. Mặc định 5 lượt/lần chạy. | Không |
 
+## Đối soát với portal (API flatten)
+
+2 luồng đặt vé trên web rồi đối chiếu với portal qua `POST /orders/search/flatten/detail` (traveleasy-cms
+`src/modules/orders/docs/flatten-api.md`), đăng nhập bằng `SUPER_ADMIN_*` trong `.env` (chỉ đọc đơn):
+
+| Lệnh | Spec | Làm gì |
+|---|---|---|
+| `yarn booking:order` | `flight-order-reconcile.spec.ts` | Luồng 1: tạo order (hành lý + ghế + check-in), **không thanh toán** → đối soát |
+| `yarn booking:paid` | `flight-order-paid-reconcile.spec.ts` | Luồng 2: tạo order + **thanh toán OnePay** (thẻ test + OTP) → đợi portal PAID → đối soát |
+| `yarn booking:passport` | `flight-passport-expiry.spec.ts` | Nhập **sai hạn hộ chiếu** (khứ hồi quốc tế) → web có chặn không (E1–E5) |
+| `yarn booking:multitab` | `flight-multitab.spec.ts` | **Nhiều tab / 1 trình duyệt** (chung localStorage): giá màn hình ↔ localStorage ↔ portal ↔ OnePay qua 4 mốc |
+| `yarn booking:reports [--open]` | | Liệt kê report đối soát (mọi luồng); `--open` mở report mới nhất |
+| `yarn booking:<order|paid|passport|multitab>:reports [--open]` | | Như trên nhưng chỉ report của luồng đó (VD `yarn booking:multitab:reports --open`) |
+
+Cờ: `--orders N` · `--trip oneway|roundtrip` · `--route SGN-HAN` · `--adt N --chd N --inf N` ·
+`--baggage all|random|none` · `--seat all|random|none` (viết `--baggage:random` / `--baggage=random` cũng được) ·
+`--addon all|random|none` (dịch vụ mua kèm, mặc định `random`) ·
+`--checkin on|off` · `--return-days N|N-M` · `--scenario E1,E5` (passport) · `--headed` · `--slow` (headed + chậm 300ms / thao tác).
+
+**Dịch vụ theo khách × chặng** (`tests/helpers/servicePlan.ts`): `all` (mặc định) = mọi khách (NL + TE, em bé không
+được mua) × mọi chặng; `random` = mỗi cặp khách × chặng tung đồng xu (VD khứ hồi 5 khách: A chiều đi, B chiều đi,
+C chiều về, B chiều về, E 2 chiều); `none` = không mua. Đối soát so từng khách × chặng với
+`legs[chặng].passengers[khách].baggage / seats` của portal; portal có dịch vụ ngoài kế hoạch → FAIL.
+
+**Add-on mua kèm** (`tests/pages/flight/AddonProductsSelector.ts`, mục "Các dịch vụ mua kèm (Add-on)" trên trang hành
+khách; catalog `POST /addon-products/public/available` — dev: Fast Track, Phòng chờ thương gia, Đưa đón xe 4 chỗ, Hỗ trợ
+check-in online, Bảo hiểm du lịch): `all` = mọi sản phẩm × mọi gói, số lượng tối đa (xe: 1); `random` = ≥ 1 sản phẩm,
+gói + số lượng ngẫu nhiên; `none`. Đối soát: dòng "Dịch vụ mua kèm (Add-on)" trên panel = Σ đơn giá × số lượng đã chọn;
+`serviceAmount` portal = hành lý + ghế + check-in + add-on (portal thiếu đúng phần add-on → ghi rõ); `service[]` không có
+dòng ADDON → WARN (cms ghi "tích hợp order làm sau"). Tab "giống 100%" (multitab) mua y hệt add-on của tab gốc.
+
+**Hạn hộ chiếu sai** (luật FE uat: hạn ≥ ngày đi + 6 tháng): E1 hạn < ngày đi · E2 = ngày đi · E3 = ngày đến / quá
+cảnh · E4 = ngày về − 1 · E5 khứ hồi dài (về > 6 tháng sau): hạn ≥ ngày đi + 6 tháng nhưng < ngày về. PASS = bị chặn
+(form / BE); FAIL = tạo được đơn (đọc portal xem đơn lưu hạn gì).
+
+**Nhiều tab** (`yarn booking:multitab`, cấu hình `flight-multitab.json`): mặc định 5 tab, mỗi tab 1 kịch bản
+`base` · `same` (giống 100% tab gốc: cùng chuyến, khách, dịch vụ) · `otherDate` · `otherAirline` · `otherCabin` (hạng cao
+nhất); tab > 5 thì quay vòng. Lần lượt từng tab chọn vé (tab sau ghi đè key `flights` dùng chung) → điền khách +
+dịch vụ → tạo order theo thứ tự xáo trộn → F5 màn thanh toán → thanh toán đơn được chọn. Mốc: ① giá lúc chọn +
+dịch vụ · ② checkout + portal #1 · ③ checkout sau F5 + portal #2 · ④ số tiền OnePay (`vpc_Amount`) + portal #3.
+Cờ: `--tabs N` · `--pay N` (N đơn ngẫu nhiên được thanh toán, mặc định 0) · `--pay-tab 2,3` (tab luôn thanh toán) ·
+`--tamper [N]` (cố ý giảm giá vé trong localStorage ở N tab ngẫu nhiên rồi F5, mặc định tắt; mức giảm
+`tamper.ticketDiscountVnd`) · `--cross-reload N` (N tab bị F5 sau khi tab khác đã ghi đè localStorage, mặc định 1).
+FAIL khi: đơn mang chuyến tab khác, màn hình ≠ portal, OnePay trừ ≠ màn hình / portal, **BE nhận giá đã sửa**.
+WARN khi: giá đổi giữa các mốc không có popup, F5 lấy chuyến tab khác mà không báo, tab dùng lại đơn của tab khác.
+Report: `.test-state/booking-reconcile/<thời điểm>-multitab/report.html` (bảng mốc + ảnh, dòng thời gian thao tác).
+
+Điều kiện mặc định
+(chặng, số khách, dịch vụ, liên hệ, thẻ test) trong JSON cùng tên spec. Web đặt vé: `BOOKING_WEB_URL` (không có thì
+`META_COMPARE_WEB_URL`, rồi `BASE_URL`) — phải cùng môi trường với `SUPER_ADMIN_API_URL` (test dừng nếu lệch).
+
+Đối soát (Web lúc đặt ↔ Portal): **giá** (vé từng loại khách, thuế + phí hệ thống, hành lý, ghế, check-in, tổng dịch vụ,
+giảm giá, phí cổng, tổng tiền, công thức BE `giá hãng + dịch vụ + phí + phí cổng − giảm = totalAmount`), **hành khách**
+(họ tên, loại, ngày sinh, danh xưng, CCCD / hộ chiếu), **liên hệ**, **dịch vụ** (số gói + cân hành lý, ghế, check-in,
+trạng thái mua với hãng `service[]`), **chuyến bay**; luồng 2 thêm **thanh toán** (OnePay Approved, PAID, giao dịch
+ONEPAY, xuất vé, số vé). Report: `.test-state/booking-reconcile/<thời điểm>-order|paid/report.html` — bảng Web ↔ Portal
+theo nhóm + ảnh từng bước (search, form khách, panel giá, sau thanh toán).
+
+Quy ước: đơn chưa thanh toán → voucher tự áp chỉ là ước tính trên web (portal ghi khi thanh toán) nên so tổng trước
+voucher; em bé không chọn ghế.
+
 ## Tuỳ chỉnh data test (không cần sửa code)
 
 Mỗi spec có file JSON cùng tên, cùng thư mục — chỉnh file này để override data

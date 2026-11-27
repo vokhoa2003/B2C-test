@@ -6,7 +6,7 @@
 export type RandomDob = { day: string; month: string; year: string };
 
 /**
- * Tách tên mẫu dạng "SYSTEM AUTO TESTER VIETNAMESE" thành Họ (từ đầu tiên) +
+ * Tách tên dạng "NGUYEN VAN HUNG" thành Họ (từ đầu tiên) +
  * Tên đệm và tên (phần còn lại) — dùng cho form hành khách quốc tế (2 field
  * riêng) lẫn nội địa (ghép lại thành 1 field "Họ và tên").
  */
@@ -46,7 +46,9 @@ export function randomChildDob(today: Date = new Date()): RandomDob {
 
 /** Ngày sinh random cho em bé <2 tuổi (khớp hint "(<2 tuổi)" trên form thật). */
 export function randomInfantDob(today: Date = new Date()): RandomDob {
-  const ageMonths = Math.floor(Math.random() * 23); // 0..22 tháng tuổi, luôn <2 tuổi
+  // 2..21 tháng tuổi. FE (uat) bắt ngày sinh trước hôm nay ≥ 1 tháng ("Số tuổi không hợp lệ!") và em bé < 2 tuổi
+  // tính tới ngày đi (bay xa nhất ~2 tháng tới) → tránh 0–1 tháng và 22–23 tháng.
+  const ageMonths = 2 + Math.floor(Math.random() * 20);
   const d = new Date(today);
   d.setMonth(d.getMonth() - ageMonths);
   d.setDate(1 + Math.floor(Math.random() * 28));
@@ -125,32 +127,64 @@ export function randomForeignNationality(pool: string[] = DEFAULT_FOREIGN_NATION
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-/** Pool mặc định tên hành khách nội địa — override qua JSON field `passengerNames`. */
+/**
+ * Pool mặc định tên hành khách nội địa — override qua JSON field `passengerNames`.
+ * Tên người thật, IN HOA KHÔNG DẤU (đúng định dạng vé), toàn tên NAM vì form luôn chọn danh xưng "Ông" / "Bé trai".
+ * Không dùng tên kiểu "SYSTEM AUTO TESTER …": hệ thống dev / hãng có thể chặn tên giả.
+ */
 export const DEFAULT_PASSENGER_NAMES = [
-  "SYSTEM AUTO TESTER VIETNAMESE",
-  "SYSTEM AUTO TESTER MOBILE",
-  "SYSTEM AUTO TESTER DESKTOP",
-  "SYSTEM AUTO TESTER REGRESSION",
-  "SYSTEM AUTO TESTER SMOKE",
+  "NGUYEN VAN HUNG",
+  "TRAN MINH QUAN",
+  "LE HOANG NAM",
+  "PHAM DUC THANH",
+  "HOANG QUOC BAO",
+  "VU TUAN ANH",
+  "DANG MINH KHOA",
+  "BUI GIA HUY",
+  "DO THANH LONG",
+  "NGO QUANG VINH",
+  "HUYNH NHAT MINH",
+  "PHAN VAN TAI",
 ];
 
-export function randomPassengerName(pool: string[] = DEFAULT_PASSENGER_NAMES): string {
-  return pool[Math.floor(Math.random() * pool.length)];
+/**
+ * Lấy ngẫu nhiên 1 tên trong pool. Truyền `used` (dùng chung trong 1 đơn) để không trùng tên giữa các hành khách
+ * của cùng đơn — hết tên chưa dùng thì mới lặp lại.
+ */
+function pickName(pool: string[], used?: Set<string>): string {
+  const free = used ? pool.filter((n) => !used.has(n)) : pool;
+  const list = free.length ? free : pool;
+  const name = list[Math.floor(Math.random() * list.length)];
+  used?.add(name);
+  return name;
 }
 
-/** Pool mặc định tên hành khách nước ngoài — override qua JSON field `abroadPassengerNames`. */
+export function randomPassengerName(pool: string[] = DEFAULT_PASSENGER_NAMES, used?: Set<string>): string {
+  return pickName(pool, used);
+}
+
+/**
+ * Pool mặc định tên hành khách nước ngoài (chặng quốc tế, quốc tịch nước ngoài) — override qua JSON field
+ * `abroadPassengerNames`. Dạng "HỌ TÊN ĐỆM" như hộ chiếu (từ đầu = Họ), toàn tên NAM (danh xưng "Ông").
+ */
 export const DEFAULT_ABROAD_PASSENGER_NAMES = [
-  "SYSTEM AUTO TESTER ABROAD",
-  "SYSTEM AUTO TESTER OVERSEAS",
-  "SYSTEM AUTO TESTER FOREIGN",
-  "SYSTEM AUTO TESTER INTERNATIONAL",
-  "SYSTEM AUTO TESTER GLOBAL",
+  "SMITH JOHN MICHAEL",
+  "JOHNSON DAVID JAMES",
+  "WILLIAMS ROBERT ALAN",
+  "BROWN CHRISTOPHER LEE",
+  "MILLER DANIEL THOMAS",
+  "WILSON ANDREW PAUL",
+  "TANAKA HIROSHI",
+  "SATO KENJI",
+  "KIM MINJUN",
+  "PARK JIHOON",
 ];
 
 export function randomAbroadPassengerName(
-  pool: string[] = DEFAULT_ABROAD_PASSENGER_NAMES
+  pool: string[] = DEFAULT_ABROAD_PASSENGER_NAMES,
+  used?: Set<string>
 ): string {
-  return pool[Math.floor(Math.random() * pool.length)];
+  return pickName(pool, used);
 }
 
 export type RouteAirport = {

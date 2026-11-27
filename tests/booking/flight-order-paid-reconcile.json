@@ -1,0 +1,77 @@
+{
+  "_doc": "Luồng 2: tạo order + thanh toán OnePay (thẻ test) → đối soát portal (flatten). Mỗi order là 1 giao dịch thật trên dev.",
+  "maxOrdersPerRun": 1,
+  "maxSoldOutRetries": 3,
+  "routes": [
+    {
+      "code": "SGN",
+      "searchText": "Tân Sơn Nhất",
+      "isDomestic": true
+    },
+    {
+      "code": "HAN",
+      "searchText": "Nội Bài",
+      "isDomestic": true
+    },
+    {
+      "code": "DAD",
+      "searchText": "Đà Nẵng",
+      "isDomestic": true
+    }
+  ],
+  "domesticMinDays": 20,
+  "internationalMinDays": 40,
+  "paxCounts": null,
+  "maxRandomAdults": 2,
+  "services": {
+    "baggage": true,
+    "seat": true,
+    "checkin": true
+  },
+  "passengerNames": [
+    "NGUYEN VAN HUNG",
+    "TRAN MINH QUAN",
+    "LE HOANG NAM",
+    "PHAM DUC THANH",
+    "HOANG QUOC BAO",
+    "VU TUAN ANH",
+    "DANG MINH KHOA",
+    "BUI GIA HUY",
+    "DO THANH LONG",
+    "NGO QUANG VINH",
+    "HUYNH NHAT MINH",
+    "PHAN VAN TAI"
+  ],
+  "abroadPassengerNames": [
+    "SMITH JOHN MICHAEL",
+    "JOHNSON DAVID JAMES",
+    "WILLIAMS ROBERT ALAN",
+    "BROWN CHRISTOPHER LEE",
+    "MILLER DANIEL THOMAS",
+    "WILSON ANDREW PAUL",
+    "TANAKA HIROSHI",
+    "SATO KENJI",
+    "KIM MINJUN",
+    "PARK JIHOON"
+  ],
+  "foreignNationalities": [
+    "United States",
+    "Japan",
+    "South Korea",
+    "Australia"
+  ],
+  "contact": {
+    "fullName": "VO PHAM DANG KHOA",
+    "phone": "935912495",
+    "emails": [
+      "vophamdangkhoa.010103@gmail.com",
+      "akiyoshimeo@gmail.com"
+    ]
+  },
+  "onePayTestCard": {
+    "number": "9704360000000000002",
+    "issueDateDigits": "0113",
+    "cardHolderName": "NGUYEN VAN A"
+  },
+  "onePayTestOtp": "123456"
+}

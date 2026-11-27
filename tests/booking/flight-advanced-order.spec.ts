@@ -137,10 +137,12 @@ function buildPassengerList(
   foreignNationalities: string[]
 ): { type: PassengerType; input: PassengerInput }[] {
   const list: { type: PassengerType; input: PassengerInput }[] = [];
+  // Tên đã dùng trong đơn này — mỗi hành khách 1 tên khác nhau (tránh bị chặn vì trùng tên trong cùng đơn).
+  const usedNames = new Set<string>();
 
   const pushOne = (type: PassengerType, dob: ReturnType<typeof randomAdultDob>) => {
     const { lastName, firstName } = splitPassengerName(
-      isDomestic ? randomPassengerName(passengerNames) : randomAbroadPassengerName(abroadPassengerNames)
+      isDomestic ? randomPassengerName(passengerNames, usedNames) : randomAbroadPassengerName(abroadPassengerNames, usedNames)
     );
     const input: PassengerInput = isDomestic
       ? { lastName, firstName, dob, documentNumber: randomCccd(), documentExpiry: randomDocumentExpiry() }
